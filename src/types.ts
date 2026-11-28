@@ -11,6 +11,22 @@ export type InquiryStatus = (typeof STATUSES)[number];
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 export type StudentStatus = (typeof STUDENT_STATUSES)[number];
 export type TeacherStatus = (typeof TEACHER_STATUSES)[number];
+export type BranchType = 'head' | 'sub';
+export type BranchStatus = 'active' | 'inactive';
+
+export interface BranchRecordInput {
+  name: string;
+  type: BranchType;
+  address: string;
+  phone: string;
+  email: string;
+  status: BranchStatus;
+}
+export interface BranchRecord extends BranchRecordInput {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface InquiryInput {
   studentName: string; parentName: string; phone: string; email: string;
@@ -22,6 +38,7 @@ export interface ReviewInput { firstName: string; reviewerType: (typeof REVIEWER
 export interface StudentReview extends ReviewInput { id: string; status: ReviewStatus; createdAt: string; }
 export interface PublicReview { firstName: string; reviewerType: (typeof REVIEWER_TYPES)[number]; rating: number; reviewText: string; createdAt: string; }
 export interface StudentRecordInput {
+  branchId: string;
   studentName: string;
   guardianName: string;
   guardianPhone: string;
@@ -53,6 +70,7 @@ export interface StudentFeeCollectionInput {
 export interface StudentFeeCollection extends StudentFeeCollectionInput {
   id: string;
   studentId: string;
+  branchId: string;
   monthlyFee: number;
   createdAt: string;
   createdBy: string;
@@ -67,12 +85,14 @@ export interface TeacherSalaryPaymentInput {
 export interface TeacherSalaryPayment extends TeacherSalaryPaymentInput {
   id: string;
   teacherId: string;
+  branchId: string;
   amount: number;
   monthlySalary: number;
   createdAt: string;
   createdBy: string;
 }
 export interface TeacherRecordInput {
+  branchId: string;
   teacherName: string;
   phone: string;
   email: string;

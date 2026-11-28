@@ -41,6 +41,7 @@ interface Review {
 
 interface StudentRecord {
   id: string;
+  branchId: string;
   studentName: string;
   guardianName: string;
   guardianPhone: string;
@@ -60,6 +61,7 @@ interface StudentRecord {
 interface StudentFeeCollection {
   id: string;
   studentId: string;
+  branchId: string;
   feeMonth: string;
   paymentDate: string;
   amount: number;
@@ -75,10 +77,12 @@ interface StudentFeeMonth {
   feeMonth: string;
   monthlyFee: number;
   amountPaid: number;
+  branchId: string;
 }
 
 interface TeacherRecord {
   id: string;
+  branchId: string;
   teacherName: string;
   phone: string;
   email: string;
@@ -96,6 +100,7 @@ interface TeacherRecord {
 interface TeacherSalaryPayment {
   id: string;
   teacherId: string;
+  branchId: string;
   salaryMonth: string;
   paymentDate: string;
   amount: number;
@@ -109,6 +114,7 @@ interface TeacherSalaryPayment {
 
 interface DashboardStudent {
   id: string;
+  branchId: string;
   studentName: string;
   classLevel: string;
   board: string;
@@ -119,6 +125,7 @@ interface DashboardStudent {
 
 interface DashboardFeeCollection {
   id: string;
+  branchId: string;
   studentName: string;
   classLevel: string;
   board: string;
@@ -129,12 +136,14 @@ interface DashboardFeeCollection {
 
 interface DashboardTeacher {
   id: string;
+  branchId: string;
   teacherName: string;
   monthlySalary: number;
 }
 
 interface DashboardSalaryPayment {
   id: string;
+  branchId: string;
   teacherName: string;
   amount: number;
   paymentDate: string;
@@ -143,6 +152,8 @@ interface DashboardSalaryPayment {
 
 interface AdminDashboardResponse extends ApiError {
   month: string;
+  branchId: string;
+  branches: BranchRecord[];
   students: { total: number; active: number };
   teachers: { total: number; active: number };
   fees: {
@@ -164,6 +175,18 @@ interface ListResponse<T> extends ApiError {
   truncated?: boolean;
 }
 
+interface BranchRecord {
+  id: string;
+  name: string;
+  type: 'head' | 'sub';
+  address: string;
+  phone: string;
+  email: string;
+  status: 'active' | 'inactive';
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface SitePage {
   id: string;
   title: string;
@@ -172,7 +195,7 @@ interface SitePage {
   description: string;
 }
 
-type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'students' | 'teachers' | 'inquiries' | 'reviews';
+type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'branches' | 'students' | 'teachers' | 'inquiries' | 'reviews';
 
 const root = document.querySelector<HTMLElement>('#app');
 const ADMIN_EMAIL = 'ydkcoachingcenter@gmail.com';
@@ -216,6 +239,7 @@ const SITE_PAGES: SitePage[] = [
 ];
 
 let contentCache: ContentResponse | undefined;
+let branchCache: BranchRecord[] = [];
 let hasUnsavedChanges = false;
 let activePreviewHandler: ((event: MessageEvent<unknown>) => void) | undefined;
 
@@ -245,6 +269,17 @@ async function api<T extends ApiError>(path: string, options: RequestInit = {}):
     throw new Error(result.message || result.error || `Request failed (${response.status})`);
   }
   return result;
+}
+
+async function loadBranches(): Promise<BranchRecord[]> {
+  const response = await api<ListResponse<BranchRecord>>('/api/admin/branches');
+  branchCache = response.items;
+  return branchCache;
+}
+
+function branchName(branchId: string): string {
+  return branchCache.find((branch) => branch.id === branchId)?.name
+    ?? (branchId === 'head-institute' ? 'Head Institute' : 'Unknown branch');
 }
 
 function clearPreviewListener(): void {
@@ -372,6 +407,7 @@ function adminShell(
     { id: 'pages', label: 'Pages' },
     { id: 'media', label: 'Media' },
     { id: 'settings', label: 'Shared content' },
+    { id: 'branches', label: 'Branches' },
     { id: 'students', label: 'Students' },
     { id: 'teachers', label: 'Teachers' },
     { id: 'inquiries', label: 'Enquiries' },
@@ -395,6 +431,7 @@ function adminShell(
         pages: () => showPages(),
         media: () => { void showMedia(); },
         settings: () => { void showSharedContent(); },
+        branches: () => { void showBranches(); },
         students: () => { void showStudents(); },
         teachers: () => { void showTeachers(); },
         inquiries: () => { void showInquiries(); },
@@ -414,6 +451,7 @@ function adminShell(
       return;
     }
     contentCache = undefined;
+    branchCache = [];
     showLogin();
   });
 
@@ -445,7 +483,7 @@ function adminShell(
   );
 }
 
-async function showDashboard(month = localDateInputValue().slice(0, 7)): Promise<void> {
+async function showDashboard(month = localDateInputValue().slice(0, 7), branchId = 'all'): Promise<void> {
   try {
     await api('/api/admin/session');
   } catch (error) {
@@ -456,15 +494,23 @@ async function showDashboard(month = localDateInputValue().slice(0, 7)): Promise
 
   let summary: AdminDashboardResponse;
   try {
-    summary = await api<AdminDashboardResponse>(`/api/admin/dashboard?month=${encodeURIComponent(month)}`);
+    summary = await api<AdminDashboardResponse>(
+      `/api/admin/dashboard?month=${encodeURIComponent(month)}&branchId=${encodeURIComponent(branchId)}`,
+    );
   } catch (error) {
     adminShell('dashboard', 'Dashboard', 'Monthly student collections, dues, and teacher payroll.', el('div', { class: 'wp-empty-state' }, 'Could not load dashboard totals.'));
     showLoadError(error);
     return;
   }
 
+  branchCache = summary.branches;
   const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
   const monthFilter = el('input', { type: 'month', value: summary.month, 'aria-label': 'Filter dashboard by month' });
+  const branchFilter = el('select', { 'aria-label': 'Filter dashboard by branch' },
+    el('option', { value: 'all' }, 'All branches'),
+    ...summary.branches.map((branch) => el('option', { value: branch.id }, branch.name)),
+  );
+  branchFilter.value = summary.branchId;
   const table = (headers: string[], rows: HTMLTableRowElement[], emptyMessage: string): HTMLElement =>
     el('div', { class: 'wp-table-wrap' },
       el('table', { class: 'wp-table wp-dashboard-table' },
@@ -474,22 +520,26 @@ async function showDashboard(month = localDateInputValue().slice(0, 7)): Promise
     );
   const studentDues = summary.fees.dueStudents.map((student) => el('tr', {},
     el('td', {}, el('strong', { class: 'wp-student-name' }, student.studentName), el('span', { class: 'wp-student-subline' }, `${student.classLevel} · ${student.board}`)),
+    el('td', {}, branchName(student.branchId)),
     el('td', {}, money.format(student.monthlyFee)),
     el('td', {}, money.format(student.collected)),
     el('td', { class: 'wp-dashboard-amount is-due' }, money.format(student.due)),
   ));
   const feeCollections = summary.fees.collectedStudents.map((student) => el('tr', {},
     el('td', {}, el('strong', { class: 'wp-student-name' }, student.studentName), el('span', { class: 'wp-student-subline' }, `${student.classLevel} · ${student.board}`)),
+    el('td', {}, branchName(student.branchId)),
     el('td', {}, student.feeMonths.join(', ')),
     el('td', {}, student.paymentDate),
     el('td', { class: 'wp-dashboard-amount' }, money.format(student.amount)),
   ));
   const salaryDues = summary.salaries.dueTeachers.map((teacher) => el('tr', {},
     el('td', {}, teacher.teacherName),
+    el('td', {}, branchName(teacher.branchId)),
     el('td', { class: 'wp-dashboard-amount is-due' }, money.format(teacher.monthlySalary)),
   ));
   const salaryPayments = summary.salaries.paidTeachers.map((teacher) => el('tr', {},
     el('td', {}, teacher.teacherName),
+    el('td', {}, branchName(teacher.branchId)),
     el('td', {}, teacher.salaryMonth),
     el('td', {}, teacher.paymentDate),
     el('td', { class: 'wp-dashboard-amount' }, money.format(teacher.amount)),
@@ -502,8 +552,14 @@ async function showDashboard(month = localDateInputValue().slice(0, 7)): Promise
         el('p', {}, 'Filter receipts by payment date and compare them with fee and payroll obligations for a selected month.'),
       ),
       el('label', { class: 'wp-dashboard-month' }, 'Report month', monthFilter),
+      el('label', { class: 'wp-dashboard-month' }, 'Branch', branchFilter),
     ),
     el('div', { class: 'wp-dashboard-stats' },
+      dashboardStat(
+        'Active branches',
+        String(summary.branches.filter((branch) => branch.status === 'active').length),
+        `${summary.branches.length} total institute locations`,
+      ),
       dashboardStat('Students', String(summary.students.total), `${summary.students.active} active`),
       dashboardStat('Teachers', String(summary.teachers.total), `${summary.teachers.active} active`),
       dashboardStat('Fees collected', money.format(summary.fees.collected), `${summary.fees.collectedStudents.length} students made payments`),
@@ -513,10 +569,10 @@ async function showDashboard(month = localDateInputValue().slice(0, 7)): Promise
     ),
     el('p', { class: 'wp-dashboard-note' }, 'Collected fees and salaries are filtered by payment date. Fee and salary dues are balances for the selected fee/payroll month. Fee dues include active students enrolled by that month; salary dues include active or on-leave teachers who joined by that month.'),
     el('div', { class: 'wp-dashboard-detail-grid' },
-      dashboardTableCard('Students with fees due', 'Outstanding balances for this month.', ['Student', 'Monthly fee', 'Collected', 'Due'], studentDues, 'No student fee balances are due for this month.', table),
-      dashboardTableCard('Student collections', 'Receipts recorded during the selected calendar month.', ['Student', 'Applied fee month(s)', 'Latest payment', 'Collected'], feeCollections, 'No student fees have been recorded for this month.', table),
-      dashboardTableCard('Teacher salaries due', 'Full monthly salary still to be paid.', ['Teacher', 'Salary due'], salaryDues, 'All monthly salaries are paid or no salaries are due.', table),
-      dashboardTableCard('Teacher salaries paid', 'Salary payouts made during the selected calendar month.', ['Teacher', 'Salary month', 'Paid on', 'Amount'], salaryPayments, 'No teacher salaries have been recorded for this month.', table),
+      dashboardTableCard('Students with fees due', 'Outstanding balances for this month.', ['Student', 'Branch', 'Monthly fee', 'Collected', 'Due'], studentDues, 'No student fee balances are due for this month.', table),
+      dashboardTableCard('Student collections', 'Receipts recorded during the selected calendar month.', ['Student', 'Branch', 'Applied fee month(s)', 'Latest payment', 'Collected'], feeCollections, 'No student fees have been recorded for this month.', table),
+      dashboardTableCard('Teacher salaries due', 'Full monthly salary still to be paid.', ['Teacher', 'Branch', 'Salary due'], salaryDues, 'All monthly salaries are paid or no salaries are due.', table),
+      dashboardTableCard('Teacher salaries paid', 'Salary payouts made during the selected calendar month.', ['Teacher', 'Branch', 'Salary month', 'Paid on', 'Amount'], salaryPayments, 'No teacher salaries have been recorded for this month.', table),
     ),
     el('div', { class: 'wp-dashboard-quick-links' },
       el('button', { class: 'wp-button', type: 'button' }, 'Manage students'),
@@ -525,13 +581,133 @@ async function showDashboard(month = localDateInputValue().slice(0, 7)): Promise
     ),
   );
   monthFilter.addEventListener('change', () => {
-    if (monthFilter.value) void showDashboard(monthFilter.value);
+    if (monthFilter.value) void showDashboard(monthFilter.value, branchFilter.value);
+  });
+  branchFilter.addEventListener('change', () => {
+    void showDashboard(monthFilter.value, branchFilter.value);
   });
   const quickLinks = content.querySelectorAll<HTMLButtonElement>('.wp-dashboard-quick-links button');
   quickLinks[0]?.addEventListener('click', () => { void showStudents(); });
   quickLinks[1]?.addEventListener('click', () => { void showTeachers(); });
   quickLinks[2]?.addEventListener('click', showPages);
   adminShell('dashboard', 'Dashboard', 'Monthly student collections, dues, and teacher payroll.', content);
+}
+
+async function showBranches(notice?: string): Promise<void> {
+  try {
+    const branches = await loadBranches();
+    const addButton = el('button', { class: 'wp-button is-primary', type: 'button' }, 'Add sub-branch');
+    addButton.addEventListener('click', () => navigate(() => showBranchForm()));
+    const cards = branches.map((branch) => {
+      const edit = el('button', { class: 'wp-button', type: 'button' }, 'Edit branch');
+      edit.addEventListener('click', () => navigate(() => showBranchForm(branch)));
+      return el('article', { class: 'wp-branch-card' },
+        el('div', { class: 'wp-branch-card-heading' },
+          el('div', {},
+            el('p', { class: 'wp-breadcrumb' }, branch.type === 'head' ? 'HEAD INSTITUTE' : 'SUB-BRANCH'),
+            el('h2', {}, branch.name),
+          ),
+          el('span', { class: `wp-student-status is-${branch.status}` }, branch.status),
+        ),
+        el('dl', { class: 'wp-branch-details' },
+          el('div', {}, el('dt', {}, 'Address'), el('dd', {}, branch.address || 'Not added')),
+          el('div', {}, el('dt', {}, 'Phone'), el('dd', {}, branch.phone || 'Not added')),
+          el('div', {}, el('dt', {}, 'Email'), el('dd', {}, branch.email || 'Not added')),
+        ),
+        edit,
+      );
+    });
+    const content = el('section', { class: 'wp-branch-page' },
+      ...(notice ? [el('p', { class: 'wp-notice is-success', role: 'status' }, notice)] : []),
+      el('div', { class: 'wp-list-intro' },
+        el('div', {},
+          el('h2', {}, 'Institute locations'),
+          el('p', {}, 'Manage the head institute and its sub-branches. Existing records without a branch are treated as belonging to the head institute.'),
+        ),
+        addButton,
+      ),
+      el('div', { class: 'wp-branch-grid' }, ...cards),
+    );
+    adminShell('branches', 'Branch management', 'Manage institute locations and view branch-specific records and financial reports.', content);
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes('log in')) {
+      showLogin();
+      return;
+    }
+    adminShell('branches', 'Branch management', 'Manage institute locations and view branch-specific records and financial reports.', el('div', { class: 'wp-empty-state' }, 'Could not load institute branches.'));
+    showLoadError(error);
+  }
+}
+
+function showBranchForm(branch?: BranchRecord): void {
+  const form = el('form', { class: 'wp-student-form' });
+  const name = el('input', { name: 'name', type: 'text', required: '', maxlength: '120', autocomplete: 'off' });
+  name.value = branch?.name ?? '';
+  const address = el('textarea', { name: 'address', rows: '3', maxlength: '500' });
+  address.value = branch?.address ?? '';
+  const phone = el('input', { name: 'phone', type: 'tel', maxlength: '30', autocomplete: 'tel' });
+  phone.value = branch?.phone ?? '';
+  const email = el('input', { name: 'email', type: 'email', maxlength: '254', autocomplete: 'email' });
+  email.value = branch?.email ?? '';
+  const status = el('select', { name: 'status', required: '' },
+    el('option', { value: 'active' }, 'Active'),
+    el('option', { value: 'inactive' }, 'Inactive'),
+  );
+  status.value = branch?.status ?? 'active';
+  if (branch?.type === 'head') status.disabled = true;
+  const feedback = el('p', { class: 'wp-student-feedback', role: 'alert', 'aria-live': 'polite' });
+  const save = el('button', { class: 'wp-button is-primary', type: 'submit' }, branch ? 'Save branch' : 'Create sub-branch');
+  const cancel = el('button', { class: 'wp-button', type: 'button' }, 'Cancel');
+  const field = (label: string, input: HTMLElement): HTMLElement =>
+    el('label', { class: 'wp-student-field' }, label, input);
+  form.append(
+    el('section', { class: 'wp-student-form-section' },
+      el('h2', {}, branch ? 'Branch details' : 'New sub-branch'),
+      el('div', { class: 'wp-student-fields-grid' },
+        field('Branch name', name),
+        field('Phone (optional)', phone),
+        field('Email (optional)', email),
+        field('Status', status),
+        field('Address (optional)', address),
+      ),
+      el('p', { class: 'wp-field-help' }, branch?.type === 'head'
+        ? 'The head institute cannot be deactivated.'
+        : 'Inactive branches cannot be assigned to new or updated student and teacher records. Existing financial history remains available.'),
+    ),
+    el('div', { class: 'wp-student-form-actions' }, feedback, cancel, save),
+  );
+  form.addEventListener('input', () => { hasUnsavedChanges = true; });
+  cancel.addEventListener('click', () => navigate(() => { void showBranches(); }));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    feedback.textContent = '';
+    save.disabled = true;
+    const body = {
+      name: name.value,
+      address: address.value,
+      phone: phone.value,
+      email: email.value,
+      ...(branch ? { status: status.value } : {}),
+    };
+    try {
+      await api(`/api/admin/branches${branch ? `/${encodeURIComponent(branch.id)}` : ''}`, {
+        method: branch ? 'PUT' : 'POST',
+        body: JSON.stringify(body),
+      });
+      hasUnsavedChanges = false;
+      await showBranches(branch ? 'Branch details updated.' : 'Sub-branch created.');
+    } catch (error) {
+      feedback.textContent = error instanceof Error ? error.message : 'Could not save this branch.';
+    } finally {
+      save.disabled = false;
+    }
+  });
+  adminShell(
+    'branches',
+    branch ? 'Edit branch' : 'Add sub-branch',
+    'Branch information is available only in the authenticated admin portal.',
+    el('section', { class: 'wp-student-form-card' }, form),
+  );
 }
 
 function dashboardStat(label: string, value: string, detail: string, variant = ''): HTMLElement {
@@ -898,6 +1074,7 @@ function exportStudents(records: StudentRecord[]): void {
     'Class',
     'Board',
     'Course',
+    'Branch',
     'School',
     'Enrollment date',
     'Status',
@@ -914,6 +1091,7 @@ function exportStudents(records: StudentRecord[]): void {
       record.classLevel,
       record.board,
       record.courseType,
+      branchName(record.branchId),
       record.schoolName,
       record.enrollmentDate,
       record.status,
@@ -933,6 +1111,7 @@ function exportStudents(records: StudentRecord[]): void {
 
 function showStudentForm(student?: StudentRecord): void {
   const defaults = {
+    branchId: branchCache.find((branch) => branch.status === 'active')?.id ?? 'head-institute',
     studentName: '',
     guardianName: '',
     guardianPhone: '',
@@ -979,6 +1158,17 @@ function showStudentForm(student?: StudentRecord): void {
   const guardianName = textField('guardianName', values.guardianName, { type: 'text', required: '', maxlength: '120', autocomplete: 'off' });
   const guardianPhone = textField('guardianPhone', values.guardianPhone, { type: 'tel', required: '', maxlength: '16', placeholder: '10-digit mobile number', autocomplete: 'tel' });
   const classLevel = selectField('classLevel', 'Class', ['', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'], values.classLevel);
+  const availableBranches = branchCache.filter((branch) => branch.status === 'active' || branch.id === student?.branchId);
+  const branchSelect = selectField(
+    'branchId',
+    'Branch',
+    availableBranches.map((branch) => branch.id),
+    values.branchId,
+  );
+  Array.from(branchSelect.options).forEach((option) => {
+    const branch = availableBranches.find((candidate) => candidate.id === option.value);
+    if (branch) option.textContent = branch.name + (branch.status === 'inactive' ? ' (inactive)' : '');
+  });
   const board = selectField('board', 'Board', ['', 'WBSCE', 'CBSE', 'ICSE'], values.board);
   const courseType = selectField('courseType', 'Course/program', ['', 'Regular classes', 'Crash Course', 'Winter Crash Course'], values.courseType);
   const schoolName = textField('schoolName', values.schoolName, { type: 'text', maxlength: '160', autocomplete: 'off' });
@@ -1007,6 +1197,7 @@ function showStudentForm(student?: StudentRecord): void {
         field('Class', classLevel),
         field('Board', board),
         field('Course/program', courseType),
+        field('Branch', branchSelect),
         field('School name (optional)', schoolName),
         field('Enrollment date', enrollmentDate),
         field('Enrollment status', status),
@@ -1031,6 +1222,7 @@ function showStudentForm(student?: StudentRecord): void {
     saveButton.disabled = true;
     const formData = new FormData(form);
     const body = {
+      branchId: String(formData.get('branchId') ?? ''),
       studentName: String(formData.get('studentName') ?? ''),
       guardianName: String(formData.get('guardianName') ?? ''),
       guardianPhone: String(formData.get('guardianPhone') ?? ''),
@@ -1069,7 +1261,11 @@ function showStudentForm(student?: StudentRecord): void {
 
 async function showStudents(notice?: string): Promise<void> {
   try {
-    const response = await api<ListResponse<StudentRecord>>('/api/admin/students');
+    const [response, branches] = await Promise.all([
+      api<ListResponse<StudentRecord>>('/api/admin/students'),
+      loadBranches(),
+    ]);
+    branchCache = branches;
     let records = response.items;
     const search = el('input', { type: 'search', placeholder: 'Search name, guardian, phone, or school', 'aria-label': 'Search student records' });
     const classFilter = el('select', { 'aria-label': 'Filter by class' },
@@ -1088,6 +1284,10 @@ async function showStudents(notice?: string): Promise<void> {
       el('option', { value: '' }, 'All statuses'),
       ...['active', 'completed', 'withdrawn'].map((value) => el('option', { value }, value)),
     );
+    const branchFilter = el('select', { 'aria-label': 'Filter students by branch' },
+      el('option', { value: '' }, 'All branches'),
+      ...branches.map((branch) => el('option', { value: branch.id }, branch.name)),
+    );
     const tableBody = el('tbody');
     const count = el('span', { class: 'wp-list-count' });
     const exportButton = el('button', { class: 'wp-button', type: 'button' }, 'Export CSV');
@@ -1102,7 +1302,8 @@ async function showStudents(notice?: string): Promise<void> {
           && (!classFilter.value || record.classLevel === classFilter.value)
           && (!boardFilter.value || record.board === boardFilter.value)
           && (!courseFilter.value || record.courseType === courseFilter.value)
-          && (!statusFilter.value || record.status === statusFilter.value);
+          && (!statusFilter.value || record.status === statusFilter.value)
+          && (!branchFilter.value || record.branchId === branchFilter.value);
       });
     };
 
@@ -1137,6 +1338,7 @@ async function showStudents(notice?: string): Promise<void> {
         return el('tr', {},
           identityCell,
           el('td', {}, `${record.classLevel} · ${record.board}`),
+          el('td', {}, branchName(record.branchId)),
           el('td', {},
             record.courseType,
             el('span', { class: 'wp-student-subline' }, record.schoolName || 'School not added'),
@@ -1147,10 +1349,10 @@ async function showStudents(notice?: string): Promise<void> {
           el('td', { class: 'wp-student-actions' }, fees, edit, remove),
         );
       });
-      tableBody.replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '7', class: 'wp-student-empty' }, 'No student records match these filters.'))]));
+      tableBody.replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '8', class: 'wp-student-empty' }, 'No student records match these filters.'))]));
     };
 
-    [search, classFilter, boardFilter, courseFilter, statusFilter].forEach((control) => {
+    [search, classFilter, boardFilter, courseFilter, statusFilter, branchFilter].forEach((control) => {
       control.addEventListener('input', renderRows);
       control.addEventListener('change', renderRows);
     });
@@ -1164,14 +1366,14 @@ async function showStudents(notice?: string): Promise<void> {
     const content = el('section', { class: 'wp-students-page' },
       ...(notice ? [el('p', { class: 'wp-notice is-success', role: 'status' }, notice)] : []),
       el('div', { class: 'wp-students-toolbar' },
-        el('div', { class: 'wp-students-toolbar-main' }, search, classFilter, boardFilter, courseFilter, statusFilter),
+        el('div', { class: 'wp-students-toolbar-main' }, search, classFilter, boardFilter, courseFilter, statusFilter, branchFilter),
         el('div', { class: 'wp-students-toolbar-actions' }, count, exportButton, addButton),
       ),
       ...(response.truncated ? [el('p', { class: 'wp-notice is-warning' }, 'Showing the 1,000 most recently added records. Refine the filters or contact your administrator if you need more records.')] : []),
       el('div', { class: 'wp-table-wrap' },
         el('table', { class: 'wp-table wp-student-table' },
           el('thead', {}, el('tr', {},
-            ...['Student / guardian', 'Class / board', 'Course / school', 'Enrolled', 'Monthly fee', 'Status', 'Actions'].map((label) => el('th', {}, label)),
+            ...['Student / guardian', 'Class / board', 'Branch', 'Course / school', 'Enrolled', 'Monthly fee', 'Status', 'Actions'].map((label) => el('th', {}, label)),
           )),
           tableBody,
         ),
@@ -1321,6 +1523,7 @@ async function showStudentFees(student: StudentRecord, notice?: string): Promise
 
     const rows = records.map((record) => el('tr', {},
       el('td', {}, record.feeMonth),
+      el('td', {}, branchName(record.branchId)),
       el('td', {}, record.paymentDate),
       el('td', {}, ({
         cash: 'Cash',
@@ -1376,9 +1579,9 @@ async function showStudentFees(student: StudentRecord, notice?: string): Promise
           el('div', { class: 'wp-table-wrap' },
             el('table', { class: 'wp-table wp-fee-table' },
               el('thead', {}, el('tr', {},
-                ...['Fee month', 'Paid on', 'Method', 'Amount', 'Reference', 'Note'].map((label) => el('th', {}, label)),
+                ...['Fee month', 'Branch', 'Paid on', 'Method', 'Amount', 'Reference', 'Note'].map((label) => el('th', {}, label)),
               )),
-              el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '6' }, 'No payments have been recorded yet.'))])),
+              el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '7' }, 'No payments have been recorded yet.'))])),
             ),
           ),
         ),
@@ -1399,13 +1602,14 @@ async function showStudentFees(student: StudentRecord, notice?: string): Promise
 
 function exportTeachers(records: TeacherRecord[]): void {
   const rows = [
-    ['Teacher name', 'Phone', 'Email', 'Subjects', 'Classes/boards', 'Qualification', 'Joining date', 'Status', 'Address', 'Monthly salary (INR)'],
+    ['Teacher name', 'Phone', 'Email', 'Subjects', 'Classes/boards', 'Branch', 'Qualification', 'Joining date', 'Status', 'Address', 'Monthly salary (INR)'],
     ...records.map((record) => [
       record.teacherName,
       record.phone,
       record.email,
       record.subjects,
       record.classesBoards,
+      branchName(record.branchId),
       record.qualification,
       record.joiningDate,
       record.status,
@@ -1424,6 +1628,7 @@ function exportTeachers(records: TeacherRecord[]): void {
 
 function showTeacherForm(teacher?: TeacherRecord): void {
   const defaults = {
+    branchId: branchCache.find((branch) => branch.status === 'active')?.id ?? 'head-institute',
     teacherName: '',
     phone: '',
     email: '',
@@ -1474,6 +1679,14 @@ function showTeacherForm(teacher?: TeacherRecord): void {
   const qualification = textArea('qualification', values.qualification);
   const joiningDate = textField('joiningDate', values.joiningDate, { type: 'date', required: '' });
   const status = selectField('status', 'Employment status', ['active', 'on_leave', 'inactive'], values.status);
+  const availableBranches = branchCache.filter((branch) => branch.status === 'active' || branch.id === teacher?.branchId);
+  const branchSelect = el('select', { name: 'branchId', required: '' });
+  availableBranches.forEach((branch) => {
+    const option = el('option', { value: branch.id }, `${branch.name}${branch.status === 'inactive' ? ' (inactive)' : ''}`);
+    option.selected = branch.id === values.branchId;
+    branchSelect.append(option);
+  });
+  branchSelect.setAttribute('aria-label', 'Branch');
   const address = textArea('address', values.address);
   const monthlySalary = textField('monthlySalary', values.monthlySalary, { type: 'number', min: '0', max: '10000000', step: '1', placeholder: 'Optional' });
   const feedback = el('p', { class: 'wp-student-feedback', role: 'alert', 'aria-live': 'polite' });
@@ -1503,6 +1716,7 @@ function showTeacherForm(teacher?: TeacherRecord): void {
       el('div', { class: 'wp-student-fields-grid' },
         field('Joining date', joiningDate),
         field('Employment status', status),
+        field('Branch', branchSelect),
         field('Monthly salary in INR (optional)', monthlySalary),
       ),
       el('p', { class: 'wp-field-help' }, 'Use the Salary action on a teacher record to record one full salary payment per month.'),
@@ -1518,6 +1732,7 @@ function showTeacherForm(teacher?: TeacherRecord): void {
     const formData = new FormData(form);
     const salaryValue = String(formData.get('monthlySalary') ?? '').trim();
     const body = {
+      branchId: String(formData.get('branchId') ?? ''),
       teacherName: String(formData.get('teacherName') ?? ''),
       phone: String(formData.get('phone') ?? ''),
       email: String(formData.get('email') ?? ''),
@@ -1554,7 +1769,11 @@ function showTeacherForm(teacher?: TeacherRecord): void {
 
 async function showTeachers(notice?: string): Promise<void> {
   try {
-    const response = await api<ListResponse<TeacherRecord>>('/api/admin/teachers');
+    const [response, branches] = await Promise.all([
+      api<ListResponse<TeacherRecord>>('/api/admin/teachers'),
+      loadBranches(),
+    ]);
+    branchCache = branches;
     let records = response.items;
     const search = el('input', { type: 'search', placeholder: 'Search name, phone, email, or subject', 'aria-label': 'Search teacher records' });
     const statusFilter = el('select', { 'aria-label': 'Filter teachers by employment status' },
@@ -1562,6 +1781,10 @@ async function showTeachers(notice?: string): Promise<void> {
       el('option', { value: 'active' }, 'Active'),
       el('option', { value: 'on_leave' }, 'On leave'),
       el('option', { value: 'inactive' }, 'Inactive'),
+    );
+    const branchFilter = el('select', { 'aria-label': 'Filter teachers by branch' },
+      el('option', { value: '' }, 'All branches'),
+      ...branches.map((branch) => el('option', { value: branch.id }, branch.name)),
     );
     const tableBody = el('tbody');
     const count = el('span', { class: 'wp-list-count' });
@@ -1574,7 +1797,8 @@ async function showTeachers(notice?: string): Promise<void> {
       return records.filter((record) => {
         const searchable = `${record.teacherName} ${record.phone} ${record.email} ${record.subjects} ${record.classesBoards}`.toLocaleLowerCase();
         return (!query || searchable.includes(query))
-          && (!statusFilter.value || record.status === statusFilter.value);
+          && (!statusFilter.value || record.status === statusFilter.value)
+          && (!branchFilter.value || record.branchId === branchFilter.value);
       });
     };
 
@@ -1612,6 +1836,7 @@ async function showTeachers(notice?: string): Promise<void> {
             record.subjects,
             el('span', { class: 'wp-student-subline' }, record.classesBoards),
           ),
+          el('td', {}, branchName(record.branchId)),
           el('td', {}, record.qualification || '—'),
           el('td', {}, record.joiningDate),
           el('td', {}, record.monthlySalary === null ? 'Not added' : money.format(record.monthlySalary)),
@@ -1619,11 +1844,12 @@ async function showTeachers(notice?: string): Promise<void> {
           el('td', { class: 'wp-student-actions' }, salary, edit, remove),
         );
       });
-      tableBody.replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '7', class: 'wp-student-empty' }, 'No teacher records match these filters.'))]));
+      tableBody.replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '8', class: 'wp-student-empty' }, 'No teacher records match these filters.'))]));
     };
 
     search.addEventListener('input', renderRows);
     statusFilter.addEventListener('change', renderRows);
+    branchFilter.addEventListener('change', renderRows);
     addButton.addEventListener('click', () => navigate(() => showTeacherForm()));
     exportButton.addEventListener('click', () => {
       const visible = filteredRecords();
@@ -1634,14 +1860,14 @@ async function showTeachers(notice?: string): Promise<void> {
     const content = el('section', { class: 'wp-students-page' },
       ...(notice ? [el('p', { class: 'wp-notice is-success', role: 'status' }, notice)] : []),
       el('div', { class: 'wp-students-toolbar' },
-        el('div', { class: 'wp-teachers-toolbar-main' }, search, statusFilter),
+        el('div', { class: 'wp-teachers-toolbar-main' }, search, statusFilter, branchFilter),
         el('div', { class: 'wp-students-toolbar-actions' }, count, exportButton, addButton),
       ),
       ...(response.truncated ? [el('p', { class: 'wp-notice is-warning' }, 'Showing the 1,000 most recently added records. Refine the filters or contact your administrator if you need more records.')] : []),
       el('div', { class: 'wp-table-wrap' },
         el('table', { class: 'wp-table wp-student-table' },
           el('thead', {}, el('tr', {},
-            ...['Teacher / contact', 'Teaching', 'Qualification', 'Joined', 'Monthly salary', 'Status', 'Actions'].map((label) => el('th', {}, label)),
+            ...['Teacher / contact', 'Teaching', 'Branch', 'Qualification', 'Joined', 'Monthly salary', 'Status', 'Actions'].map((label) => el('th', {}, label)),
           )),
           tableBody,
         ),
@@ -1766,6 +1992,7 @@ async function showTeacherSalaries(teacher: TeacherRecord, notice?: string): Pro
 
     const rows = records.map((record) => el('tr', {},
       el('td', {}, record.salaryMonth),
+      el('td', {}, branchName(record.branchId)),
       el('td', {}, record.paymentDate),
       el('td', {}, money.format(record.amount)),
       el('td', {}, ({
@@ -1816,9 +2043,9 @@ async function showTeacherSalaries(teacher: TeacherRecord, notice?: string): Pro
           el('div', { class: 'wp-table-wrap' },
             el('table', { class: 'wp-table wp-fee-table' },
               el('thead', {}, el('tr', {},
-                ...['Salary month', 'Paid on', 'Amount', 'Method', 'Reference', 'Note'].map((label) => el('th', {}, label)),
+                ...['Salary month', 'Branch', 'Paid on', 'Amount', 'Method', 'Reference', 'Note'].map((label) => el('th', {}, label)),
               )),
-              el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '6' }, 'No salary payments have been recorded yet.'))])),
+              el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '7' }, 'No salary payments have been recorded yet.'))])),
             ),
           ),
         ),

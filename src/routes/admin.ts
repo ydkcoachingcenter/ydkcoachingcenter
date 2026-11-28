@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import { getDb } from '../firebase.js';
 import { config } from '../config.js';
 import {
+  type BranchRecord,
+  type BranchRecordInput,
   CLASSES,
   FEE_PAYMENT_METHODS,
   REVIEW_STATUSES,
@@ -25,6 +27,8 @@ import { SITE_CONTENT_FIELDS } from '../site-content.js';
 import { readSiteContent, saveSiteContent } from '../content-store.js';
 
 const COOKIE = 'ydk_admin';
+const HEAD_BRANCH_ID = 'head-institute';
+const SUB_BRANCH_ID = 'sub-branch';
 export const adminRouter = Router();
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
@@ -141,6 +145,7 @@ const dateOnlySchema = z.string().refine((value) => {
 }, 'Enter a valid date.');
 
 const studentRecordSchema = z.object({
+  branchId: z.string().min(1).max(128).refine((id) => !id.includes('/')),
   studentName: z.string().trim().min(1).max(120),
   guardianName: z.string().trim().min(1).max(120),
   guardianPhone: z.string().trim().regex(/^(?:\+91[\s-]?|0)?[6-9]\d{9}$/).transform((phone) => phone.replace(/\D/g, '').slice(-10)),
@@ -156,17 +161,144 @@ const studentRecordSchema = z.object({
 }).strict();
 
 const recordIdSchema = z.string().min(1).max(128).refine((id) => !id.includes('/'));
+const branchRecordSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  address: z.string().trim().max(500),
+  phone: z.string().trim().max(30),
+  email: z.union([z.literal(''), z.string().trim().email().max(254)]),
+  status: z.enum(['active', 'inactive']),
+}).strict();
+
+async function ensureDefaultBranches(): Promise<void> {
+  const collection = getDb().collection(config.branchCollection);
+  const headReference = collection.doc(HEAD_BRANCH_ID);
+  const subReference = collection.doc(SUB_BRANCH_ID);
+  const now = new Date().toISOString();
+  await getDb().runTransaction(async (transaction) => {
+    const [headSnapshot, subSnapshot] = await Promise.all([
+      transaction.get(headReference),
+      transaction.get(subReference),
+    ]);
+    if (!headSnapshot.exists) {
+      transaction.create(headReference, {
+        name: 'Head Institute',
+        type: 'head',
+        address: '',
+        phone: '',
+        email: '',
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+      } satisfies Omit<BranchRecord, 'id'>);
+    }
+    if (!subSnapshot.exists) {
+      transaction.create(subReference, {
+        name: 'Sub Branch',
+        type: 'sub',
+        address: '',
+        phone: '',
+        email: '',
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+      } satisfies Omit<BranchRecord, 'id'>);
+    }
+  });
+}
+
+async function isActiveBranch(branchId: string): Promise<boolean> {
+  const snapshot = await getDb().collection(config.branchCollection).doc(branchId).get();
+  return snapshot.exists && snapshot.data()?.['status'] === 'active';
+}
 
 function preventAdminDataCaching(_req: Request, res: Response, next: NextFunction): void {
   res.setHeader('Cache-Control', 'no-store');
   next();
 }
 
+adminRouter.get('/branches', preventAdminDataCaching, requireAdmin, async (_req, res) => {
+  try {
+    await ensureDefaultBranches();
+    const snapshot = await getDb().collection(config.branchCollection).get();
+    const items = snapshot.docs
+      .map((document) => ({ id: document.id, ...document.data() }) as BranchRecord)
+      .sort((left, right) => left.type.localeCompare(right.type) || left.name.localeCompare(right.name));
+    res.json({ success: true, items });
+  } catch (error) {
+    console.error('Could not load institute branches:', error);
+    res.status(500).json({ success: false, message: 'Could not load institute branches.' });
+  }
+});
+
+adminRouter.post('/branches', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const parsed = branchRecordSchema.safeParse({ ...req.body, status: 'active' });
+  if (!parsed.success) {
+    res.status(422).json({ success: false, message: 'Check the branch name and contact details.' });
+    return;
+  }
+  try {
+    await ensureDefaultBranches();
+    const now = new Date().toISOString();
+    const record: BranchRecordInput & { createdAt: string; updatedAt: string } = {
+      ...parsed.data,
+      type: 'sub',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const document = await getDb().collection(config.branchCollection).add(record);
+    res.status(201).json({ success: true, item: { id: document.id, ...record } });
+  } catch (error) {
+    console.error('Could not create institute branch:', error);
+    res.status(500).json({ success: false, message: 'Could not create the branch.' });
+  }
+});
+
+adminRouter.put('/branches/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  const parsed = branchRecordSchema.safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(422).json({ success: false, message: 'Check the branch name, contact details, and status.' });
+    return;
+  }
+  try {
+    await ensureDefaultBranches();
+    const reference = getDb().collection(config.branchCollection).doc(id.data);
+    const existing = await reference.get();
+    if (!existing.exists) {
+      res.status(404).json({ success: false, message: 'Branch not found.' });
+      return;
+    }
+    const previous = existing.data() as BranchRecord;
+    if (previous.type === 'head' && parsed.data.status !== 'active') {
+      res.status(422).json({ success: false, message: 'The head institute cannot be deactivated.' });
+      return;
+    }
+    const record: Omit<BranchRecord, 'id'> = {
+      ...parsed.data,
+      type: previous.type,
+      createdAt: previous.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    await reference.set(record);
+    res.json({ success: true, item: { id: id.data, ...record } });
+  } catch (error) {
+    console.error('Could not update institute branch:', error);
+    res.status(500).json({ success: false, message: 'Could not update the branch.' });
+  }
+});
+
 adminRouter.get('/students', preventAdminDataCaching, requireAdmin, async (_req, res) => {
   try {
     const snapshot = await getDb().collection(config.studentCollection).orderBy('createdAt', 'desc').limit(1001).get();
     const truncated = snapshot.docs.length > 1000;
-    const items = snapshot.docs.slice(0, 1000).map((document) => ({ id: document.id, ...document.data() }) as StudentRecord);
+    const items = snapshot.docs.slice(0, 1000).map((document) => {
+      const data = document.data();
+      return {
+        id: document.id,
+        ...data,
+        branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+      } as StudentRecord;
+    });
     res.json({ success: true, items, truncated });
   } catch (error) {
     console.error('Could not load student records:', error);
@@ -181,6 +313,11 @@ adminRouter.post('/students', preventAdminDataCaching, requireAdmin, async (req,
     return;
   }
   try {
+    await ensureDefaultBranches();
+    if (!(await isActiveBranch(parsed.data.branchId))) {
+      res.status(422).json({ success: false, message: 'Select an active branch for this student.' });
+      return;
+    }
     const now = new Date().toISOString();
     const record: StudentRecordInput & { createdAt: string; updatedAt: string } = {
       ...parsed.data,
@@ -203,6 +340,11 @@ adminRouter.put('/students/:id', preventAdminDataCaching, requireAdmin, async (r
     return;
   }
   try {
+    await ensureDefaultBranches();
+    if (!(await isActiveBranch(parsed.data.branchId))) {
+      res.status(422).json({ success: false, message: 'Select an active branch for this student.' });
+      return;
+    }
     const reference = getDb().collection(config.studentCollection).doc(id.data);
     const existing = await reference.get();
     if (!existing.exists) {
@@ -289,7 +431,14 @@ adminRouter.get('/students/:id/fees', preventAdminDataCaching, requireAdmin, asy
       studentReference.collection('fee_months').get(),
     ]);
     const sortedItems = snapshot.docs
-      .map((document) => ({ id: document.id, ...document.data() }) as StudentFeeCollection)
+      .map((document) => {
+        const data = document.data();
+        return {
+          id: document.id,
+          ...data,
+          branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+        } as StudentFeeCollection;
+      })
       .sort((left, right) => right.feeMonth.localeCompare(left.feeMonth)
         || right.paymentDate.localeCompare(left.paymentDate)
         || right.createdAt.localeCompare(left.createdAt));
@@ -300,6 +449,7 @@ adminRouter.get('/students/:id/fees', preventAdminDataCaching, requireAdmin, asy
           feeMonth: document.id,
           monthlyFee: data['monthlyFee'],
           amountPaid: data['amountPaid'],
+          branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
         };
       })
       .filter((month) => typeof month.monthlyFee === 'number' && typeof month.amountPaid === 'number')
@@ -319,6 +469,7 @@ adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, as
     return;
   }
   try {
+    await ensureDefaultBranches();
     const database = getDb();
     const studentReference = database.collection(config.studentCollection).doc(id.data);
     const monthReference = studentReference.collection('fee_months').doc(parsed.data.feeMonth);
@@ -330,6 +481,7 @@ adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, as
         throw new FeeCollectionError(404, 'Student record not found.');
       }
       const student = studentSnapshot.data() as StudentRecord;
+      const studentBranchId = typeof student.branchId === 'string' ? student.branchId : HEAD_BRANCH_ID;
       if (parsed.data.feeMonth < student.enrollmentDate.slice(0, 7)) {
         throw new FeeCollectionError(422, 'The fee month cannot be before the enrollment month.');
       }
@@ -340,6 +492,11 @@ adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, as
       const savedCreatedAt = monthData?.['createdAt'];
       const monthlyFee = typeof savedMonthlyFee === 'number' ? savedMonthlyFee : student.monthlyFee;
       const amountPaid = typeof savedAmountPaid === 'number' ? savedAmountPaid : 0;
+      const branchId = typeof monthData?.['branchId'] === 'string'
+        ? monthData['branchId']
+        : monthSnapshot.exists
+          ? HEAD_BRANCH_ID
+          : studentBranchId;
       if (!Number.isSafeInteger(monthlyFee) || monthlyFee <= 0) {
         throw new FeeCollectionError(422, "Set this student's monthly fee before recording a collection.");
       }
@@ -352,6 +509,7 @@ adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, as
       const record: Omit<StudentFeeCollection, 'id'> = {
         ...parsed.data,
         studentId: id.data,
+        branchId,
         monthlyFee,
         createdAt: now,
         createdBy: config.adminEmail,
@@ -359,6 +517,7 @@ adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, as
       transaction.create(paymentReference, record);
       transaction.set(monthReference, {
         feeMonth: parsed.data.feeMonth,
+        branchId,
         monthlyFee,
         amountPaid: amountPaid + parsed.data.amount,
         createdAt: typeof savedCreatedAt === 'string' ? savedCreatedAt : now,
@@ -378,6 +537,7 @@ adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, as
 });
 
 const teacherRecordSchema = z.object({
+  branchId: z.string().min(1).max(128).refine((id) => !id.includes('/')),
   teacherName: z.string().trim().min(1).max(120),
   phone: z.string().trim().regex(/^(?:\+91[\s-]?|0)?[6-9]\d{9}$/).transform((phone) => phone.replace(/\D/g, '').slice(-10)),
   email: z.union([z.literal(''), z.string().trim().email().max(254)]),
@@ -407,18 +567,22 @@ class SalaryPaymentError extends Error {
 adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req, res) => {
   const requestedMonth = req.query['month'] ?? new Date().toISOString().slice(0, 7);
   const monthResult = feeMonthSchema.safeParse(requestedMonth);
-  if (!monthResult.success) {
-    res.status(422).json({ success: false, message: 'Select a valid dashboard month.' });
+  const branchFilter = z.union([z.literal('all'), recordIdSchema]).safeParse(req.query['branchId'] ?? 'all');
+  if (!monthResult.success || !branchFilter.success) {
+    res.status(422).json({ success: false, message: 'Select a valid dashboard month and branch.' });
     return;
   }
+  const selectedBranchId = branchFilter.data;
   const month = monthResult.data;
   try {
+    await ensureDefaultBranches();
     const database = getDb();
     const year = Number(month.slice(0, 4));
     const monthNumber = Number(month.slice(5, 7));
     const nextMonthStart = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
     const monthStart = `${month}-01`;
-    const [studentSnapshot, teacherSnapshot, feesForMonthSnapshot, feeReceiptsSnapshot, salariesForMonthSnapshot, salaryPaymentsSnapshot] = await Promise.all([
+    const [branchSnapshot, studentSnapshot, teacherSnapshot, feesForMonthSnapshot, feeReceiptsSnapshot, salariesForMonthSnapshot, salaryPaymentsSnapshot] = await Promise.all([
+      database.collection(config.branchCollection).get(),
       database.collection(config.studentCollection).get(),
       database.collection(config.teacherCollection).get(),
       database.collection(config.studentFeeCollection).where('feeMonth', '==', month).get(),
@@ -432,39 +596,67 @@ adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req,
         .where('paymentDate', '<', nextMonthStart)
         .get(),
     ]);
-    const students = studentSnapshot.docs.map((document) => ({
+    const branches = branchSnapshot.docs.map((document) => ({
       id: document.id,
       ...document.data(),
-    }) as StudentRecord);
-    const teachers = teacherSnapshot.docs.map((document) => ({
-      id: document.id,
-      ...document.data(),
-    }) as TeacherRecord);
+    }) as BranchRecord);
+    if (selectedBranchId !== 'all' && !branches.some((branch) => branch.id === selectedBranchId)) {
+      res.status(422).json({ success: false, message: 'Select a valid branch.' });
+      return;
+    }
+    const students = studentSnapshot.docs.map((document) => {
+      const data = document.data();
+      return {
+        id: document.id,
+        ...data,
+        branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+      } as StudentRecord;
+    });
+    const teachers = teacherSnapshot.docs.map((document) => {
+      const data = document.data();
+      return {
+        id: document.id,
+        ...data,
+        branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+      } as TeacherRecord;
+    });
     const studentById = new Map(students.map((student) => [student.id, student]));
     const teacherById = new Map(teachers.map((teacher) => [teacher.id, teacher]));
-    const feesByStudent = new Map<string, { amount: number; monthlyFee: number }>();
+    const feesByStudent = new Map<string, { amount: number; monthlyFee: number; branchId: string }>();
     for (const document of feesForMonthSnapshot.docs) {
       const payment = document.data() as StudentFeeCollection;
       if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0
         || !Number.isSafeInteger(payment.monthlyFee) || payment.monthlyFee <= 0) {
         throw new Error(`Invalid fee collection data in ${document.id}.`);
       }
+      const branchId = typeof payment.branchId === 'string' ? payment.branchId : HEAD_BRANCH_ID;
       const current = feesByStudent.get(payment.studentId);
+      if (current && current.branchId !== branchId) {
+        throw new Error(`Student ${payment.studentId} has fee collections assigned to multiple branches for ${month}.`);
+      }
       feesByStudent.set(payment.studentId, {
         amount: (current?.amount ?? 0) + payment.amount,
         monthlyFee: current?.monthlyFee ?? payment.monthlyFee,
+        branchId,
       });
     }
-    const receiptsByStudent = new Map<string, { amount: number; latestPaymentDate: string; feeMonths: Set<string> }>();
+    const receiptsByStudent = new Map<string, { studentId: string; branchId: string; amount: number; latestPaymentDate: string; feeMonths: Set<string> }>();
+    let feesCollected = 0;
     for (const document of feeReceiptsSnapshot.docs) {
       const payment = document.data() as StudentFeeCollection;
       if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0) {
         throw new Error(`Invalid fee collection data in ${document.id}.`);
       }
-      const current = receiptsByStudent.get(payment.studentId);
+      const branchId = typeof payment.branchId === 'string' ? payment.branchId : HEAD_BRANCH_ID;
+      if (selectedBranchId !== 'all' && branchId !== selectedBranchId) continue;
+      feesCollected += payment.amount;
+      const key = `${payment.studentId}:${branchId}`;
+      const current = receiptsByStudent.get(key);
       const feeMonths = current?.feeMonths ?? new Set<string>();
       feeMonths.add(payment.feeMonth);
-      receiptsByStudent.set(payment.studentId, {
+      receiptsByStudent.set(key, {
+        studentId: payment.studentId,
+        branchId,
         amount: (current?.amount ?? 0) + payment.amount,
         latestPaymentDate: !current || payment.paymentDate > current.latestPaymentDate
           ? payment.paymentDate
@@ -472,14 +664,22 @@ adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req,
         feeMonths,
       });
     }
-    const salaryMonthPayments = salariesForMonthSnapshot.docs.map((document) => ({
-      id: document.id,
-      ...document.data(),
-    }) as TeacherSalaryPayment);
-    const salaryPayments = salaryPaymentsSnapshot.docs.map((document) => ({
-      id: document.id,
-      ...document.data(),
-    }) as TeacherSalaryPayment);
+    const salaryMonthPayments = salariesForMonthSnapshot.docs.map((document) => {
+      const data = document.data();
+      return {
+        id: document.id,
+        ...data,
+        branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+      } as TeacherSalaryPayment;
+    });
+    const salaryPayments = salaryPaymentsSnapshot.docs.map((document) => {
+      const data = document.data();
+      return {
+        id: document.id,
+        ...data,
+        branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+      } as TeacherSalaryPayment;
+    });
     for (const payment of [...salaryMonthPayments, ...salaryPayments]) {
       if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0
         || !Number.isSafeInteger(payment.monthlySalary) || payment.monthlySalary <= 0) {
@@ -489,6 +689,7 @@ adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req,
 
     const dueStudents: Array<{
       id: string;
+      branchId: string;
       studentName: string;
       classLevel: string;
       board: string;
@@ -498,14 +699,18 @@ adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req,
     }> = [];
     for (const student of students) {
       if (student.status !== 'active' || student.enrollmentDate.slice(0, 7) > month) continue;
+      const currentBranchId = typeof student.branchId === 'string' ? student.branchId : HEAD_BRANCH_ID;
       const feeData = feesByStudent.get(student.id);
       const monthlyFee = feeData?.monthlyFee ?? student.monthlyFee;
       if (!Number.isSafeInteger(monthlyFee) || monthlyFee <= 0) continue;
+      const branchId = feeData?.branchId ?? currentBranchId;
+      if (selectedBranchId !== 'all' && branchId !== selectedBranchId) continue;
       const collected = feeData?.amount ?? 0;
       const due = Math.max(0, monthlyFee - collected);
       if (due > 0) {
         dueStudents.push({
           id: student.id,
+          branchId,
           studentName: student.studentName,
           classLevel: student.classLevel,
           board: student.board,
@@ -515,12 +720,13 @@ adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req,
         });
       }
     }
-    const collectedStudents = Array.from(receiptsByStudent.entries())
-      .filter(([studentId, payment]) => payment.amount > 0 && studentById.has(studentId))
-      .map(([studentId, payment]) => {
-        const student = studentById.get(studentId)!;
+    const collectedStudents = Array.from(receiptsByStudent.values())
+      .filter((payment) => payment.amount > 0 && studentById.has(payment.studentId))
+      .map((payment) => {
+        const student = studentById.get(payment.studentId)!;
         return {
-          id: studentId,
+          id: payment.studentId,
+          branchId: payment.branchId,
           studentName: student.studentName,
           classLevel: student.classLevel,
           board: student.board,
@@ -531,18 +737,23 @@ adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req,
       })
       .sort((left, right) => right.amount - left.amount);
     const salaryByTeacher = new Map(salaryMonthPayments.map((payment) => [payment.teacherId, payment]));
-    const dueTeachers: Array<{ id: string; teacherName: string; monthlySalary: number }> = [];
+    const dueTeachers: Array<{ id: string; branchId: string; teacherName: string; monthlySalary: number }> = [];
     for (const teacher of teachers) {
       if (!['active', 'on_leave'].includes(teacher.status) || teacher.joiningDate.slice(0, 7) > month) continue;
       const salaryPayment = salaryByTeacher.get(teacher.id);
+      const currentBranchId = typeof teacher.branchId === 'string' ? teacher.branchId : HEAD_BRANCH_ID;
+      const branchId = typeof salaryPayment?.branchId === 'string' ? salaryPayment.branchId : currentBranchId;
+      if (selectedBranchId !== 'all' && branchId !== selectedBranchId) continue;
       const monthlySalary = salaryPayment?.monthlySalary ?? teacher.monthlySalary;
       if (!Number.isSafeInteger(monthlySalary) || monthlySalary === null || monthlySalary <= 0 || salaryPayment) continue;
-      dueTeachers.push({ id: teacher.id, teacherName: teacher.teacherName, monthlySalary });
+      dueTeachers.push({ id: teacher.id, branchId, teacherName: teacher.teacherName, monthlySalary });
     }
     const paidTeachers = salaryPayments
-      .filter((payment) => teacherById.has(payment.teacherId))
+      .filter((payment) => teacherById.has(payment.teacherId)
+        && (selectedBranchId === 'all' || payment.branchId === selectedBranchId))
       .map((payment) => ({
         id: payment.teacherId,
+        branchId: payment.branchId,
         teacherName: teacherById.get(payment.teacherId)!.teacherName,
         amount: payment.amount,
         paymentDate: payment.paymentDate,
@@ -553,22 +764,26 @@ adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req,
     res.json({
       success: true,
       month,
+      branches,
+      branchId: selectedBranchId,
       students: {
-        total: students.length,
-        active: students.filter((student) => student.status === 'active').length,
+        total: students.filter((student) => selectedBranchId === 'all' || student.branchId === selectedBranchId).length,
+        active: students.filter((student) => student.status === 'active'
+          && (selectedBranchId === 'all' || student.branchId === selectedBranchId)).length,
       },
       teachers: {
-        total: teachers.length,
-        active: teachers.filter((teacher) => teacher.status === 'active').length,
+        total: teachers.filter((teacher) => selectedBranchId === 'all' || teacher.branchId === selectedBranchId).length,
+        active: teachers.filter((teacher) => teacher.status === 'active'
+          && (selectedBranchId === 'all' || teacher.branchId === selectedBranchId)).length,
       },
       fees: {
-        collected: Array.from(receiptsByStudent.values()).reduce((sum, payment) => sum + payment.amount, 0),
+        collected: feesCollected,
         due: dueStudents.reduce((sum, student) => sum + student.due, 0),
         dueStudents,
         collectedStudents,
       },
       salaries: {
-        paid: salaryPayments.reduce((sum, payment) => sum + payment.amount, 0),
+        paid: paidTeachers.reduce((sum, payment) => sum + payment.amount, 0),
         due: dueTeachers.reduce((sum, teacher) => sum + teacher.monthlySalary, 0),
         dueTeachers,
         paidTeachers,
@@ -597,7 +812,14 @@ adminRouter.get('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin,
       .where('teacherId', '==', id.data)
       .get();
     const items = snapshot.docs
-      .map((document) => ({ id: document.id, ...document.data() }) as TeacherSalaryPayment)
+      .map((document) => {
+        const data = document.data();
+        return {
+          id: document.id,
+          ...data,
+          branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+        } as TeacherSalaryPayment;
+      })
       .sort((left, right) => right.salaryMonth.localeCompare(left.salaryMonth)
         || right.paymentDate.localeCompare(left.paymentDate));
     res.json({ success: true, items });
@@ -615,6 +837,7 @@ adminRouter.post('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin
     return;
   }
   try {
+    await ensureDefaultBranches();
     const database = getDb();
     const teacherReference = database.collection(config.teacherCollection).doc(id.data);
     const salaryMonthReference = teacherReference.collection('salary_months').doc(parsed.data.salaryMonth);
@@ -626,6 +849,7 @@ adminRouter.post('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin
         throw new SalaryPaymentError(404, 'Teacher record not found.');
       }
       const teacher = teacherSnapshot.data() as TeacherRecord;
+      const branchId = typeof teacher.branchId === 'string' ? teacher.branchId : HEAD_BRANCH_ID;
       if (parsed.data.salaryMonth < teacher.joiningDate.slice(0, 7)) {
         throw new SalaryPaymentError(422, "The salary month cannot be before the teacher's joining month.");
       }
@@ -639,6 +863,7 @@ adminRouter.post('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin
       const record: Omit<TeacherSalaryPayment, 'id'> = {
         ...parsed.data,
         teacherId: id.data,
+        branchId,
         amount: teacher.monthlySalary,
         monthlySalary: teacher.monthlySalary,
         createdAt: now,
@@ -647,6 +872,7 @@ adminRouter.post('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin
       transaction.create(paymentReference, record);
       transaction.create(salaryMonthReference, {
         salaryMonth: parsed.data.salaryMonth,
+        branchId,
         monthlySalary: teacher.monthlySalary,
         amountPaid: teacher.monthlySalary,
         paymentId: paymentReference.id,
@@ -671,7 +897,14 @@ adminRouter.get('/teachers', preventAdminDataCaching, requireAdmin, async (_req,
   try {
     const snapshot = await getDb().collection(config.teacherCollection).orderBy('createdAt', 'desc').limit(1001).get();
     const truncated = snapshot.docs.length > 1000;
-    const items = snapshot.docs.slice(0, 1000).map((document) => ({ id: document.id, ...document.data() }) as TeacherRecord);
+    const items = snapshot.docs.slice(0, 1000).map((document) => {
+      const data = document.data();
+      return {
+        id: document.id,
+        ...data,
+        branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+      } as TeacherRecord;
+    });
     res.json({ success: true, items, truncated });
   } catch (error) {
     console.error('Could not load teacher records:', error);
@@ -686,6 +919,11 @@ adminRouter.post('/teachers', preventAdminDataCaching, requireAdmin, async (req,
     return;
   }
   try {
+    await ensureDefaultBranches();
+    if (!(await isActiveBranch(parsed.data.branchId))) {
+      res.status(422).json({ success: false, message: 'Select an active branch for this teacher.' });
+      return;
+    }
     const now = new Date().toISOString();
     const record: TeacherRecordInput & { createdAt: string; updatedAt: string } = {
       ...parsed.data,
@@ -708,6 +946,11 @@ adminRouter.put('/teachers/:id', preventAdminDataCaching, requireAdmin, async (r
     return;
   }
   try {
+    await ensureDefaultBranches();
+    if (!(await isActiveBranch(parsed.data.branchId))) {
+      res.status(422).json({ success: false, message: 'Select an active branch for this teacher.' });
+      return;
+    }
     const reference = getDb().collection(config.teacherCollection).doc(id.data);
     const existing = await reference.get();
     if (!existing.exists) {
