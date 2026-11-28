@@ -1,5 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { default as helmet } from 'helmet';
+import * as helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,7 @@ const publicDir = path.resolve(here, '..', 'public');
 
 if (config.isProd) app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(helmet());
+app.use(helmet.default());
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 
