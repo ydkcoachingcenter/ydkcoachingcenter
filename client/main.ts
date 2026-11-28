@@ -1,6 +1,9 @@
 interface ApiReply { success: boolean; message?: string }
 interface PublicReview { firstName: string; reviewerType: 'Student' | 'Parent'; rating: number; reviewText: string; createdAt: string }
 
+const isStringRecord = (value: unknown): value is Record<string, string> =>
+  typeof value === 'object' && value !== null && Object.values(value).every((item) => typeof item === 'string');
+
 const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document): T => {
   const el = root.querySelector<T>(sel);
   if (!el) throw new Error(`Missing element: ${sel}`);
@@ -203,29 +206,24 @@ if (reviewForm) {
   });
 }
 
-const loadEditableContent = async (): Promise<void> => {
-  const response = await fetch('/api/content');
-  const result = await response.json() as { success: boolean; values?: Record<string, string>; message?: string };
-  if (!response.ok || !result.success || !result.values) {
-    throw new Error(result.message ?? 'Could not load website content.');
-  }
+const applyEditableContent = (values: Record<string, string>): void => {
   $$<HTMLElement>('[data-cms]').forEach((element) => {
     const key = element.dataset['cms'];
-    const value = key ? result.values?.[key] : undefined;
+    const value = key ? values[key] : undefined;
     if (typeof value !== 'string') return;
     element.textContent = value;
-    if (value.includes('\n')) element.style.whiteSpace = 'pre-line';
+    element.style.whiteSpace = value.includes('\n') ? 'pre-line' : '';
   });
   $$<HTMLImageElement>('[data-cms-image]').forEach((image) => {
     const key = image.dataset['cmsImage'];
-    const value = key ? result.values?.[key] : undefined;
+    const value = key ? values[key] : undefined;
     if (typeof value !== 'string' || !value) return;
     image.src = value;
     image.hidden = false;
   });
   $$<HTMLAnchorElement>('[data-cms-link]').forEach((anchor) => {
     const kind = anchor.dataset['cmsLink'];
-    const value = kind ? result.values?.[`contact.${kind}`] : undefined;
+    const value = kind ? values[`contact.${kind}`] : undefined;
     if (typeof value !== 'string' || !value) return;
     anchor.href = kind === 'phone'
       ? `tel:+91${value.replace(/\D/g, '').slice(-10)}`
@@ -233,6 +231,29 @@ const loadEditableContent = async (): Promise<void> => {
   });
 };
 
-void loadEditableContent().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : 'Could not load website content.');
+window.addEventListener('message', (event: MessageEvent<unknown>) => {
+  if (window.parent === window || event.source !== window.parent || event.origin !== window.location.origin) return;
+  if (typeof event.data !== 'object' || event.data === null) return;
+  const message = event.data as { type?: unknown; values?: unknown };
+  if (message.type !== 'ydk:content-preview' || !isStringRecord(message.values)) return;
+  applyEditableContent(message.values);
 });
+
+const loadEditableContent = async (): Promise<void> => {
+  try {
+    const response = await fetch('/api/content');
+    const result = await response.json() as { success: boolean; values?: Record<string, string>; message?: string };
+    if (!response.ok || !result.success || !result.values) {
+      throw new Error(result.message ?? 'Could not load website content.');
+    }
+    applyEditableContent(result.values);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Could not load website content.');
+  } finally {
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: 'ydk:preview-ready' }, window.location.origin);
+    }
+  }
+};
+
+void loadEditableContent();

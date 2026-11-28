@@ -17,7 +17,7 @@ The portal sends password-reset emails through Firebase Authentication’s passw
 
 ## Admin portal and editable content
 
-The admin portal has sections for website content, enquiries, and student/parent review moderation. Website content is stored in the `site_content` Firestore collection by default and includes the public page copy and Cloudinary image URLs. Reviews use `student_reviews`; reviews remain unpublished until approved. Change collection names with `SITE_CONTENT_COLLECTION`, `REVIEW_COLLECTION`, or `INQUIRY_COLLECTION`.
+The admin portal uses a page-first editing workflow: choose one of the five public pages, edit its sections, and review the changes in a live desktop or mobile preview before saving. The Media library manages site images; Shared content holds text reused across pages. Enquiries and student/parent reviews have separate management screens, and reviews remain unpublished until approved. Website content is stored in the `site_content` Firestore collection by default. Change collection names with `SITE_CONTENT_COLLECTION`, `REVIEW_COLLECTION`, or `INQUIRY_COLLECTION`.
 
 Set `JWT_SECRET` to a long, unique random value. Do not reuse the Firebase API key as the session secret. Keep the Firebase service-account JSON, Cloudinary API secret, and `.env` out of GitHub.
 

@@ -117,6 +117,7 @@ adminRouter.post('/forgot-password', resetLimiter, async (req, res) => {
 });
 
 adminRouter.post('/logout', (_req, res) => { res.clearCookie(COOKIE); res.json({ success: true }); });
+adminRouter.get('/session', requireAdmin, (_req, res) => { res.json({ success: true }); });
 
 adminRouter.get('/inquiries', requireAdmin, async (_req, res) => {
   try {
