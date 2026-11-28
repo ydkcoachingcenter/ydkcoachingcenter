@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contact YDK | Enquire About Classes</title>
+<meta name="description" content="Contact YDK Coaching Center to ask about classes, subjects, schedules, fees or a demo class.">
+<meta name="theme-color" content="#101d3b">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700;800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/css/style.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="announcement"><div class="wrap announcement-inner"><span><i aria-hidden="true"></i> Classes 1–12 · Science · Commerce · Arts</span><a href="#inquiryForm">Plan your next step <span aria-hidden="true">↗</span></a></div></div>
+<header class="site-header" id="top">
+  <div class="wrap nav-inner">
+    <a class="brand" href="/" aria-label="YDK Coaching Center home"><img src="/assets/images/logo.jpeg" alt=""><span class="brand-copy"><strong>YDK</strong><small>COACHING CENTER</small></span></a>
+    <button class="menu-toggle" aria-label="Open navigation" aria-controls="menu" aria-expanded="false"><span></span><span></span></button>
+    <nav id="menu" class="nav-links" aria-label="Main navigation">
+      <a href="/">Home</a><a href="/about">About</a><a href="/programs">Programs</a><a class="button button-small" href="/contact" aria-current="page">Enquire now <span aria-hidden="true">↗</span></a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+  <section class="page-hero">
+    <div class="wrap page-hero-inner">
+      <p class="eyebrow"><span></span> Contact YDK</p>
+      <h1>Every good plan<br>starts with a <em>question</em>.</h1>
+      <p>Tell us which class and subjects you’re exploring. Ask about current options, schedules, fees or arranging a demo class.</p>
+      <a class="button" href="#inquiryForm">Send an enquiry <span aria-hidden="true">↓</span></a>
+    </div>
+  </section>
+  <section class="faq-section">
+    <div class="wrap faq-grid">
+      <div>
+        <p class="eyebrow"><span></span> Good to know</p>
+        <h2>Questions before<br>you get started?</h2>
+        <p class="section-intro">Need more details about a class or subject? Send an enquiry and we’ll help you find out more.</p>
+        <a class="text-link" href="#inquiryForm">Ask a question <span aria-hidden="true">↓</span></a>
+      </div>
+      <div class="faq-list">
+        <details><summary>Which classes does YDK support?</summary><p>YDK offers coaching for students from Class 1 to Class 12. Send an enquiry to ask about current batches.</p></details>
+        <details><summary>Which streams are available for Classes 11–12?</summary><p>Science, Commerce and Arts are represented on this site. Ask us which subjects and batches are currently available.</p></details>
+        <details><summary>Can a student attend a demo class?</summary><p>Use the enquiry form to ask about arranging a demo class and the current schedule.</p></details>
+        <details><summary>How do I find out about timings and fees?</summary><p>Send your class, stream and contact details through the form, and the institute can share the latest information.</p></details>
+      </div>
+    </div>
+  </section>
+  <section id="inquiryFormSection" class="contact-section">
+    <div class="wrap contact-grid">
+      <div class="contact-copy">
+        <p class="eyebrow eyebrow-light"><span></span> Start a conversation</p>
+        <h2>How can we<br>help you?</h2>
+        <p>Share which class and subjects you’re exploring. The YDK team can follow up with information about current options.</p>
+        <div class="contact-note">
+          <span class="contact-note-icon" aria-hidden="true">Y</span>
+          <p><strong>For students and families</strong><br>Share only the details needed for us to respond to your enquiry.</p>
+        </div>
+      </div>
+      <form id="inquiryForm" class="inquiry-form" novalidate>
+        <div class="form-heading"><span>YDK / ENQUIRY</span><h3>Tell us what you need</h3></div>
+        <label>Student name<input name="studentName" required maxlength="80" autocomplete="name" placeholder="Your name"></label>
+        <label>Parent / guardian name<input name="parentName" maxlength="80" autocomplete="family-name" placeholder="Optional"></label>
+        <div class="form-row">
+          <label>Mobile number<input name="phone" type="tel" required inputmode="numeric" autocomplete="tel" placeholder="10-digit mobile"></label>
+          <label>Email address<input name="email" type="email" autocomplete="email" placeholder="Optional"></label>
+        </div>
+        <div class="form-row">
+          <label>Class<select name="classLevel" required>
+            <option value="">Choose a class</option>
+            <option>Class 1</option><option>Class 2</option><option>Class 3</option><option>Class 4</option><option>Class 5</option>
+            <option>Class 6</option><option>Class 7</option><option>Class 8</option><option>Class 9</option><option>Class 10</option>
+            <option>Class 11</option><option>Class 12</option></select></label>
+          <label>Stream<select name="stream">
+            <option value="">Not applicable</option><option>Science</option><option>Commerce</option><option>Arts</option></select></label>
+        </div>
+        <label>Subjects you’re interested in<input name="subjects" maxlength="150" placeholder="For example, Maths and Physics"></label>
+        <label>What would you like to know?<textarea name="message" rows="3" maxlength="600" placeholder="Share any questions or preferred timings"></textarea></label>
+        <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+        <button class="button form-submit" type="submit">Send enquiry <span aria-hidden="true">↗</span></button>
+        <p class="form-privacy">Your details are used to respond to this enquiry.</p>
+        <p id="formMsg" role="status" aria-live="polite"></p>
+      </form>
+    </div>
+  </section>
+</main>
+<footer class="site-footer">
+  <div class="wrap footer-main">
+    <a class="brand footer-brand" href="/" aria-label="YDK Coaching Center home"><img src="/assets/images/logo.jpeg" alt=""><span class="brand-copy"><strong>YDK</strong><small>COACHING CENTER</small></span></a>
+    <p>Curiosity today. Confidence tomorrow.</p>
+    <nav aria-label="Footer navigation"><a href="/about">About</a><a href="/programs">Programs</a><a href="/contact">Contact</a><a href="/admin/">Staff login</a></nav>
+  </div>
+  <div class="wrap footer-bottom"><span>© <span id="yr"></span> YDK Coaching Center</span><a href="#top">Back to top ↑</a></div>
+</footer>
+<script src="/assets/js/main.js" defer></script>
+</body>
+</html>
