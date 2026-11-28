@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { getDb } from '../firebase.js';
 import { config } from '../config.js';
-import { STATUSES, type Inquiry } from '../types.js';
+import { REVIEW_STATUSES, STATUSES, type Inquiry, type StudentReview } from '../types.js';
 
 const COOKIE = 'ydk_admin';
 export const adminRouter = Router();
@@ -58,5 +58,31 @@ adminRouter.patch('/inquiries/:id', requireAdmin, async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ success: false, message: 'Could not update.' });
+  }
+});
+
+adminRouter.get('/reviews', requireAdmin, async (_req, res) => {
+  try {
+    const snap = await getDb().collection(config.reviewCollection).orderBy('createdAt', 'desc').limit(200).get();
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as StudentReview);
+    res.json({ success: true, items });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Could not load reviews.' });
+  }
+});
+
+const reviewStatusSchema = z.object({ status: z.enum(REVIEW_STATUSES) });
+
+adminRouter.patch('/reviews/:id', requireAdmin, async (req, res) => {
+  const parsed = reviewStatusSchema.safeParse(req.body);
+  const id = req.params.id;
+  if (!parsed.success || !id) { res.status(422).json({ success: false, message: 'Invalid review status.' }); return; }
+  try {
+    await getDb().collection(config.reviewCollection).doc(id).update({ status: parsed.data.status });
+    res.json({ success: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ success: false, message: 'Could not update review.' });
   }
 });

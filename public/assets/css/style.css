@@ -209,6 +209,25 @@ button, input, select, textarea { font: inherit; }
 .support-grid h3 { margin-top: 17px; color: var(--navy); font-size: 1.1rem; }
 .support-grid p { margin-top: 7px; color: var(--muted); font-size: .86rem; }
 
+.reviews-section { padding: 88px 0; background: var(--paper); }
+.review-heading { max-width: 720px; margin-bottom: 34px; }
+.review-heading h2 { margin-top: 15px; color: var(--navy); font-size: clamp(2.2rem, 4vw, 3.4rem); letter-spacing: -.045em; }
+.review-heading > p:not(.eyebrow) { margin-top: 13px; color: var(--muted); }
+.reviews-grid { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(28px, 5vw, 64px); align-items: start; }
+.review-list { display: grid; gap: 14px; align-content: start; }
+.review-card { padding: 23px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
+.review-stars { color: #b98200; font-size: 1.05rem; letter-spacing: .12em; }
+.review-card blockquote { margin-top: 12px; color: var(--ink); font-size: .96rem; line-height: 1.65; }
+.review-author { margin-top: 14px; color: var(--muted); font-size: .78rem; font-weight: 700; }
+.review-state { padding: 23px; border: 1px dashed #c9cdd5; border-radius: 12px; color: var(--muted); }
+.review-form { display: grid; gap: 13px; padding: clamp(22px, 4vw, 32px); border: 1px solid var(--line); border-radius: 15px; background: var(--white); box-shadow: 0 16px 38px rgba(16,29,59,.07); }
+.review-consent { grid-template-columns: auto 1fr!important; align-items: start; gap: 10px!important; }
+.review-consent input { width: 18px!important; height: 18px; margin: 3px 0 0; accent-color: var(--navy); }
+.review-consent span { color: var(--muted); font-size: .75rem; font-weight: 500; line-height: 1.5; }
+#reviewFormMsg { min-height: 1.4em; margin: 0; color: var(--ink); font-size: .85rem; font-weight: 700; text-align: center; }
+#reviewFormMsg.ok { color: #17713f; }
+#reviewFormMsg.bad { color: #c0392b; }
+
 .faq-section { padding: 88px 0; background: var(--paper); }
 .faq-grid { display: grid; grid-template-columns: .8fr 1.2fr; gap: clamp(42px, 8vw, 105px); }
 .faq-grid > div:first-child .section-intro { margin: 16px 0 20px; }
@@ -280,7 +299,7 @@ button, input, select, textarea { font: inherit; }
   .nav-links a:not(.button) { padding: 12px 3px; border-bottom: 1px solid var(--line); }
   .nav-links .button { margin-top: 13px; }
   .hero { padding: 58px 0 65px; }
-  .hero-grid, .crash-hero-grid, .approach-grid, .streams-grid, .faq-grid, .contact-grid { grid-template-columns: 1fr; }
+  .hero-grid, .crash-hero-grid, .approach-grid, .streams-grid, .faq-grid, .contact-grid, .reviews-grid { grid-template-columns: 1fr; }
   .home-cta-inner { align-items: flex-start; flex-direction: column; }
   .crash-promo-inner { align-items: flex-start; flex-direction: column; }
   .hero-copy { max-width: 620px; }

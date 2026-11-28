@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { inquiryRouter } from './routes/inquiry.js';
+import { reviewsRouter } from './routes/reviews.js';
 import { adminRouter } from './routes/admin.js';
 
 const app = express();
@@ -21,6 +22,7 @@ app.use(cookieParser());
 
 app.get('/health', (_req, res) => { res.json({ ok: true }); });
 app.use('/api/inquiry', inquiryRouter);
+app.use('/api/reviews', reviewsRouter);
 app.use('/api/admin', adminRouter);
 app.use(express.static(publicDir, { extensions: ['html'] }));
 

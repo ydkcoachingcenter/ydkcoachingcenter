@@ -1,4 +1,5 @@
 interface ApiReply { success: boolean; message?: string }
+interface PublicReview { firstName: string; rating: number; reviewText: string; createdAt: string }
 
 const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document): T => {
   const el = root.querySelector<T>(sel);
@@ -103,6 +104,99 @@ if (form) {
       setMsg(`${err instanceof Error ? err.message : 'Could not send enquiry.'} Please call us instead.`, 'bad');
     } finally {
       btn.disabled = false;
+    }
+  });
+}
+
+const reviewList = document.querySelector<HTMLElement>('#reviewList');
+if (reviewList) {
+  const loadReviews = async (): Promise<void> => {
+    try {
+      const res = await fetch('/api/reviews');
+      const out = (await res.json()) as { success: boolean; items?: PublicReview[]; message?: string };
+      if (!res.ok || !out.success || !Array.isArray(out.items)) {
+        throw new Error(out.message ?? 'Could not load student reviews.');
+      }
+      if (out.items.length === 0) {
+        const state = document.createElement('p');
+        state.className = 'review-state';
+        state.textContent = 'No approved reviews yet. Be the first to share your experience.';
+        reviewList.replaceChildren(state);
+        return;
+      }
+      const cards = out.items.map((review) => {
+        const card = document.createElement('article');
+        card.className = 'review-card';
+        const stars = document.createElement('span');
+        stars.className = 'review-stars';
+        stars.setAttribute('role', 'img');
+        stars.setAttribute('aria-label', `${review.rating} out of 5 stars`);
+        stars.textContent = '★'.repeat(review.rating);
+        const quote = document.createElement('blockquote');
+        quote.textContent = review.reviewText;
+        const name = document.createElement('p');
+        name.className = 'review-author';
+        name.textContent = `${review.firstName} · Student`;
+        card.append(stars, quote, name);
+        return card;
+      });
+      reviewList.replaceChildren(...cards);
+    } catch (err) {
+      const state = document.createElement('p');
+      state.className = 'review-state';
+      state.textContent = err instanceof Error ? err.message : 'Could not load student reviews.';
+      reviewList.replaceChildren(state);
+    }
+  };
+  void loadReviews();
+}
+
+const reviewForm = document.querySelector<HTMLFormElement>('#reviewForm');
+if (reviewForm) {
+  const msg = $<HTMLElement>('#reviewFormMsg');
+  const setReviewMsg = (text: string, cls: '' | 'ok' | 'bad'): void => { msg.className = cls; msg.textContent = text; };
+  reviewForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    $$('.err', reviewForm).forEach((field) => field.classList.remove('err'));
+    const data = Object.fromEntries(new FormData(reviewForm)) as Record<string, string>;
+    const firstName = (data['firstName'] ?? '').trim();
+    const reviewText = (data['reviewText'] ?? '').trim();
+    const rating = Number(data['rating']);
+    const consent = reviewForm.elements.namedItem('consent');
+    const invalid: string[] = [];
+    if (!firstName) invalid.push('firstName');
+    if (reviewText.length < 10 || reviewText.length > 800) invalid.push('reviewText');
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) invalid.push('rating');
+    const fields = invalid.map((name) => reviewForm.elements.namedItem(name) as HTMLElement);
+    fields.forEach((field) => field.classList.add('err'));
+    if (fields.length) {
+      setReviewMsg('Please check the highlighted fields.', 'bad');
+      fields[0]?.focus();
+      return;
+    }
+    if (!(consent instanceof HTMLInputElement) || !consent.checked) {
+      setReviewMsg('Please confirm permission to publish your review.', 'bad');
+      if (consent instanceof HTMLInputElement) consent.focus();
+      return;
+    }
+
+    const button = $<HTMLButtonElement>('button[type=submit]', reviewForm);
+    button.disabled = true;
+    setReviewMsg('Submitting your review…', '');
+    try {
+      const res = await fetch('/api/reviews', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ firstName, rating, reviewText, consent: consent.checked, website: data['website'] ?? '' }),
+      });
+      const out = (await res.json()) as ApiReply;
+      if (!res.ok || !out.success) throw new Error(out.message ?? 'Could not submit your review.');
+      setReviewMsg(out.message ?? 'Thanks! Your review is awaiting approval before it appears.', 'ok');
+      reviewForm.reset();
+    } catch (err) {
+      setReviewMsg(err instanceof Error ? err.message : 'Could not submit your review.', 'bad');
+    } finally {
+      button.disabled = false;
     }
   });
 }
