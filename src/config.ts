@@ -11,8 +11,17 @@ export const config = {
   isProd: process.env.NODE_ENV === 'production',
   collection: process.env.INQUIRY_COLLECTION ?? 'inquiries',
   reviewCollection: process.env.REVIEW_COLLECTION ?? 'student_reviews',
+  contentCollection: process.env.SITE_CONTENT_COLLECTION ?? 'site_content',
+  adminEmail: process.env.ADMIN_EMAIL ?? 'ydkcoachingcenter@gmail.com',
   serviceAccountPath: process.env.FIREBASE_SERVICE_ACCOUNT_PATH,
   serviceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
+  get firebaseApiKey(): string {
+    const key = process.env.FIREBASE_API_KEY ?? process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
+    if (!key) throw new Error('Missing environment variable: FIREBASE_API_KEY');
+    return key;
+  },
+  cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME,
+  cloudinaryApiKey: process.env.CLOUDINARY_API_KEY,
+  cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET,
   get jwtSecret(): string { return required('JWT_SECRET'); },
-  get adminHash(): string { return required('ADMIN_PASSWORD_HASH'); },
 } as const;

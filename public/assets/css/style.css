@@ -72,6 +72,7 @@ button, input, select, textarea { font: inherit; }
 .crash-hero .button { margin-top: 28px; }
 .crash-hero-note { display: block; margin-top: 17px; color: #afbdd2; font-size: .79rem; }
 .crash-art { position: relative; display: grid; min-height: 430px; place-items: center; }
+.cms-crash-image { position: absolute; inset: 7%; z-index: 2; width: 86%; height: 86%; border: 8px solid rgba(255,255,255,.82); border-radius: 24px; object-fit: cover; box-shadow: 0 25px 65px rgba(0,0,0,.25); transform: rotate(2deg); }
 .winter-orbit { position: absolute; width: min(390px, 100%); aspect-ratio: 1; border: 1px solid rgba(198,238,255,.24); border-radius: 50%; }
 .winter-orbit::before, .winter-orbit::after { position: absolute; border: 1px solid rgba(198,238,255,.16); border-radius: 50%; content: ''; }
 .winter-orbit::before { inset: 25px; }
@@ -120,6 +121,8 @@ button, input, select, textarea { font: inherit; }
 .note-mark, .contact-note-icon { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; border-radius: 50%; background: var(--gold); color: var(--navy); font: 800 1.2rem var(--display); }
 
 .hero-art { position: relative; display: grid; min-height: 440px; place-items: center; }
+.cms-hero-image { position: absolute; inset: 5%; z-index: 0; width: 90%; height: 90%; border-radius: 50%; object-fit: cover; opacity: .9; }
+.cms-hero-image[hidden], .cms-crash-image[hidden] { display: none; }
 .art-ring { position: absolute; width: min(420px, 100%); aspect-ratio: 1; border: 1px solid rgba(16,29,59,.14); border-radius: 50%; }
 .art-ring::before, .art-ring::after { position: absolute; border: 1px solid rgba(16,29,59,.1); border-radius: 50%; content: ''; }
 .art-ring::before { inset: 24px; }

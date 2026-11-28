@@ -202,3 +202,37 @@ if (reviewForm) {
     }
   });
 }
+
+const loadEditableContent = async (): Promise<void> => {
+  const response = await fetch('/api/content');
+  const result = await response.json() as { success: boolean; values?: Record<string, string>; message?: string };
+  if (!response.ok || !result.success || !result.values) {
+    throw new Error(result.message ?? 'Could not load website content.');
+  }
+  $$<HTMLElement>('[data-cms]').forEach((element) => {
+    const key = element.dataset['cms'];
+    const value = key ? result.values?.[key] : undefined;
+    if (typeof value !== 'string') return;
+    element.textContent = value;
+    if (value.includes('\n')) element.style.whiteSpace = 'pre-line';
+  });
+  $$<HTMLImageElement>('[data-cms-image]').forEach((image) => {
+    const key = image.dataset['cmsImage'];
+    const value = key ? result.values?.[key] : undefined;
+    if (typeof value !== 'string' || !value) return;
+    image.src = value;
+    image.hidden = false;
+  });
+  $$<HTMLAnchorElement>('[data-cms-link]').forEach((anchor) => {
+    const kind = anchor.dataset['cmsLink'];
+    const value = kind ? result.values?.[`contact.${kind}`] : undefined;
+    if (typeof value !== 'string' || !value) return;
+    anchor.href = kind === 'phone'
+      ? `tel:+91${value.replace(/\D/g, '').slice(-10)}`
+      : `mailto:${value}`;
+  });
+};
+
+void loadEditableContent().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : 'Could not load website content.');
+});
