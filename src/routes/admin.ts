@@ -18,6 +18,7 @@ import {
   type StudentRecordInput,
   type StudentReview,
   type TeacherRecord,
+  type TeacherSalaryPayment,
   type TeacherRecordInput,
 } from '../types.js';
 import { SITE_CONTENT_FIELDS } from '../site-content.js';
@@ -156,12 +157,12 @@ const studentRecordSchema = z.object({
 
 const recordIdSchema = z.string().min(1).max(128).refine((id) => !id.includes('/'));
 
-function preventStudentRecordCaching(_req: Request, res: Response, next: NextFunction): void {
+function preventAdminDataCaching(_req: Request, res: Response, next: NextFunction): void {
   res.setHeader('Cache-Control', 'no-store');
   next();
 }
 
-adminRouter.get('/students', preventStudentRecordCaching, requireAdmin, async (_req, res) => {
+adminRouter.get('/students', preventAdminDataCaching, requireAdmin, async (_req, res) => {
   try {
     const snapshot = await getDb().collection(config.studentCollection).orderBy('createdAt', 'desc').limit(1001).get();
     const truncated = snapshot.docs.length > 1000;
@@ -173,7 +174,7 @@ adminRouter.get('/students', preventStudentRecordCaching, requireAdmin, async (_
   }
 });
 
-adminRouter.post('/students', preventStudentRecordCaching, requireAdmin, async (req, res) => {
+adminRouter.post('/students', preventAdminDataCaching, requireAdmin, async (req, res) => {
   const parsed = studentRecordSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(422).json({ success: false, message: 'Check the student details, date formats, phone number, and fee amounts.' });
@@ -194,7 +195,7 @@ adminRouter.post('/students', preventStudentRecordCaching, requireAdmin, async (
   }
 });
 
-adminRouter.put('/students/:id', preventStudentRecordCaching, requireAdmin, async (req, res) => {
+adminRouter.put('/students/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   const parsed = studentRecordSchema.safeParse(req.body);
   if (!id.success || !parsed.success) {
@@ -222,7 +223,7 @@ adminRouter.put('/students/:id', preventStudentRecordCaching, requireAdmin, asyn
   }
 });
 
-adminRouter.delete('/students/:id', preventStudentRecordCaching, requireAdmin, async (req, res) => {
+adminRouter.delete('/students/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   if (!id.success) {
     res.status(422).json({ success: false, message: 'Invalid student record.' });
@@ -270,7 +271,7 @@ class FeeCollectionError extends Error {
   }
 }
 
-adminRouter.get('/students/:id/fees', preventStudentRecordCaching, requireAdmin, async (req, res) => {
+adminRouter.get('/students/:id/fees', preventAdminDataCaching, requireAdmin, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   if (!id.success) {
     res.status(422).json({ success: false, message: 'Invalid student record.' });
@@ -310,7 +311,7 @@ adminRouter.get('/students/:id/fees', preventStudentRecordCaching, requireAdmin,
   }
 });
 
-adminRouter.post('/students/:id/fees', preventStudentRecordCaching, requireAdmin, async (req, res) => {
+adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   const parsed = feeCollectionSchema.safeParse(req.body);
   if (!id.success || !parsed.success) {
@@ -389,8 +390,284 @@ const teacherRecordSchema = z.object({
   monthlySalary: z.union([z.null(), z.number().finite().int().min(0).max(10000000)]),
 }).strict();
 
-adminRouter.get('/teachers', requireAdmin, async (_req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
+const salaryPaymentSchema = z.object({
+  salaryMonth: feeMonthSchema,
+  paymentDate: dateOnlySchema,
+  method: z.enum(FEE_PAYMENT_METHODS),
+  reference: z.string().trim().max(120),
+  note: z.string().trim().max(500),
+}).strict();
+
+class SalaryPaymentError extends Error {
+  constructor(readonly statusCode: number, message: string) {
+    super(message);
+  }
+}
+
+adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const requestedMonth = req.query['month'] ?? new Date().toISOString().slice(0, 7);
+  const monthResult = feeMonthSchema.safeParse(requestedMonth);
+  if (!monthResult.success) {
+    res.status(422).json({ success: false, message: 'Select a valid dashboard month.' });
+    return;
+  }
+  const month = monthResult.data;
+  try {
+    const database = getDb();
+    const year = Number(month.slice(0, 4));
+    const monthNumber = Number(month.slice(5, 7));
+    const nextMonthStart = new Date(Date.UTC(year, monthNumber, 1)).toISOString().slice(0, 10);
+    const monthStart = `${month}-01`;
+    const [studentSnapshot, teacherSnapshot, feesForMonthSnapshot, feeReceiptsSnapshot, salariesForMonthSnapshot, salaryPaymentsSnapshot] = await Promise.all([
+      database.collection(config.studentCollection).get(),
+      database.collection(config.teacherCollection).get(),
+      database.collection(config.studentFeeCollection).where('feeMonth', '==', month).get(),
+      database.collection(config.studentFeeCollection)
+        .where('paymentDate', '>=', monthStart)
+        .where('paymentDate', '<', nextMonthStart)
+        .get(),
+      database.collection(config.teacherSalaryCollection).where('salaryMonth', '==', month).get(),
+      database.collection(config.teacherSalaryCollection)
+        .where('paymentDate', '>=', monthStart)
+        .where('paymentDate', '<', nextMonthStart)
+        .get(),
+    ]);
+    const students = studentSnapshot.docs.map((document) => ({
+      id: document.id,
+      ...document.data(),
+    }) as StudentRecord);
+    const teachers = teacherSnapshot.docs.map((document) => ({
+      id: document.id,
+      ...document.data(),
+    }) as TeacherRecord);
+    const studentById = new Map(students.map((student) => [student.id, student]));
+    const teacherById = new Map(teachers.map((teacher) => [teacher.id, teacher]));
+    const feesByStudent = new Map<string, { amount: number; monthlyFee: number }>();
+    for (const document of feesForMonthSnapshot.docs) {
+      const payment = document.data() as StudentFeeCollection;
+      if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0
+        || !Number.isSafeInteger(payment.monthlyFee) || payment.monthlyFee <= 0) {
+        throw new Error(`Invalid fee collection data in ${document.id}.`);
+      }
+      const current = feesByStudent.get(payment.studentId);
+      feesByStudent.set(payment.studentId, {
+        amount: (current?.amount ?? 0) + payment.amount,
+        monthlyFee: current?.monthlyFee ?? payment.monthlyFee,
+      });
+    }
+    const receiptsByStudent = new Map<string, { amount: number; latestPaymentDate: string; feeMonths: Set<string> }>();
+    for (const document of feeReceiptsSnapshot.docs) {
+      const payment = document.data() as StudentFeeCollection;
+      if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0) {
+        throw new Error(`Invalid fee collection data in ${document.id}.`);
+      }
+      const current = receiptsByStudent.get(payment.studentId);
+      const feeMonths = current?.feeMonths ?? new Set<string>();
+      feeMonths.add(payment.feeMonth);
+      receiptsByStudent.set(payment.studentId, {
+        amount: (current?.amount ?? 0) + payment.amount,
+        latestPaymentDate: !current || payment.paymentDate > current.latestPaymentDate
+          ? payment.paymentDate
+          : current.latestPaymentDate,
+        feeMonths,
+      });
+    }
+    const salaryMonthPayments = salariesForMonthSnapshot.docs.map((document) => ({
+      id: document.id,
+      ...document.data(),
+    }) as TeacherSalaryPayment);
+    const salaryPayments = salaryPaymentsSnapshot.docs.map((document) => ({
+      id: document.id,
+      ...document.data(),
+    }) as TeacherSalaryPayment);
+    for (const payment of [...salaryMonthPayments, ...salaryPayments]) {
+      if (!Number.isSafeInteger(payment.amount) || payment.amount <= 0
+        || !Number.isSafeInteger(payment.monthlySalary) || payment.monthlySalary <= 0) {
+        throw new Error(`Invalid teacher salary payment data in ${payment.id}.`);
+      }
+    }
+
+    const dueStudents: Array<{
+      id: string;
+      studentName: string;
+      classLevel: string;
+      board: string;
+      monthlyFee: number;
+      collected: number;
+      due: number;
+    }> = [];
+    for (const student of students) {
+      if (student.status !== 'active' || student.enrollmentDate.slice(0, 7) > month) continue;
+      const feeData = feesByStudent.get(student.id);
+      const monthlyFee = feeData?.monthlyFee ?? student.monthlyFee;
+      if (!Number.isSafeInteger(monthlyFee) || monthlyFee <= 0) continue;
+      const collected = feeData?.amount ?? 0;
+      const due = Math.max(0, monthlyFee - collected);
+      if (due > 0) {
+        dueStudents.push({
+          id: student.id,
+          studentName: student.studentName,
+          classLevel: student.classLevel,
+          board: student.board,
+          monthlyFee,
+          collected,
+          due,
+        });
+      }
+    }
+    const collectedStudents = Array.from(receiptsByStudent.entries())
+      .filter(([studentId, payment]) => payment.amount > 0 && studentById.has(studentId))
+      .map(([studentId, payment]) => {
+        const student = studentById.get(studentId)!;
+        return {
+          id: studentId,
+          studentName: student.studentName,
+          classLevel: student.classLevel,
+          board: student.board,
+          amount: payment.amount,
+          paymentDate: payment.latestPaymentDate,
+          feeMonths: Array.from(payment.feeMonths).sort(),
+        };
+      })
+      .sort((left, right) => right.amount - left.amount);
+    const salaryByTeacher = new Map(salaryMonthPayments.map((payment) => [payment.teacherId, payment]));
+    const dueTeachers: Array<{ id: string; teacherName: string; monthlySalary: number }> = [];
+    for (const teacher of teachers) {
+      if (!['active', 'on_leave'].includes(teacher.status) || teacher.joiningDate.slice(0, 7) > month) continue;
+      const salaryPayment = salaryByTeacher.get(teacher.id);
+      const monthlySalary = salaryPayment?.monthlySalary ?? teacher.monthlySalary;
+      if (!Number.isSafeInteger(monthlySalary) || monthlySalary === null || monthlySalary <= 0 || salaryPayment) continue;
+      dueTeachers.push({ id: teacher.id, teacherName: teacher.teacherName, monthlySalary });
+    }
+    const paidTeachers = salaryPayments
+      .filter((payment) => teacherById.has(payment.teacherId))
+      .map((payment) => ({
+        id: payment.teacherId,
+        teacherName: teacherById.get(payment.teacherId)!.teacherName,
+        amount: payment.amount,
+        paymentDate: payment.paymentDate,
+        salaryMonth: payment.salaryMonth,
+      }))
+      .sort((left, right) => right.paymentDate.localeCompare(left.paymentDate));
+
+    res.json({
+      success: true,
+      month,
+      students: {
+        total: students.length,
+        active: students.filter((student) => student.status === 'active').length,
+      },
+      teachers: {
+        total: teachers.length,
+        active: teachers.filter((teacher) => teacher.status === 'active').length,
+      },
+      fees: {
+        collected: Array.from(receiptsByStudent.values()).reduce((sum, payment) => sum + payment.amount, 0),
+        due: dueStudents.reduce((sum, student) => sum + student.due, 0),
+        dueStudents,
+        collectedStudents,
+      },
+      salaries: {
+        paid: salaryPayments.reduce((sum, payment) => sum + payment.amount, 0),
+        due: dueTeachers.reduce((sum, teacher) => sum + teacher.monthlySalary, 0),
+        dueTeachers,
+        paidTeachers,
+      },
+    });
+  } catch (error) {
+    console.error('Could not load the admin dashboard summary:', error);
+    res.status(500).json({ success: false, message: 'Could not load dashboard totals. Check the Firestore configuration and records.' });
+  }
+});
+
+adminRouter.get('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  if (!id.success) {
+    res.status(422).json({ success: false, message: 'Invalid teacher record.' });
+    return;
+  }
+  try {
+    const teacherReference = getDb().collection(config.teacherCollection).doc(id.data);
+    const teacher = await teacherReference.get();
+    if (!teacher.exists) {
+      res.status(404).json({ success: false, message: 'Teacher record not found.' });
+      return;
+    }
+    const snapshot = await getDb().collection(config.teacherSalaryCollection)
+      .where('teacherId', '==', id.data)
+      .get();
+    const items = snapshot.docs
+      .map((document) => ({ id: document.id, ...document.data() }) as TeacherSalaryPayment)
+      .sort((left, right) => right.salaryMonth.localeCompare(left.salaryMonth)
+        || right.paymentDate.localeCompare(left.paymentDate));
+    res.json({ success: true, items });
+  } catch (error) {
+    console.error('Could not load teacher salary payments:', error);
+    res.status(500).json({ success: false, message: 'Could not load salary payment history.' });
+  }
+});
+
+adminRouter.post('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  const parsed = salaryPaymentSchema.safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(422).json({ success: false, message: 'Check the salary month, payment date, and payment method.' });
+    return;
+  }
+  try {
+    const database = getDb();
+    const teacherReference = database.collection(config.teacherCollection).doc(id.data);
+    const salaryMonthReference = teacherReference.collection('salary_months').doc(parsed.data.salaryMonth);
+    const paymentReference = database.collection(config.teacherSalaryCollection).doc();
+    const now = new Date().toISOString();
+    const payment = await database.runTransaction(async (transaction) => {
+      const teacherSnapshot = await transaction.get(teacherReference);
+      if (!teacherSnapshot.exists) {
+        throw new SalaryPaymentError(404, 'Teacher record not found.');
+      }
+      const teacher = teacherSnapshot.data() as TeacherRecord;
+      if (parsed.data.salaryMonth < teacher.joiningDate.slice(0, 7)) {
+        throw new SalaryPaymentError(422, "The salary month cannot be before the teacher's joining month.");
+      }
+      const salaryMonthSnapshot = await transaction.get(salaryMonthReference);
+      if (salaryMonthSnapshot.exists) {
+        throw new SalaryPaymentError(409, `A salary payment is already recorded for ${parsed.data.salaryMonth}.`);
+      }
+      if (!Number.isSafeInteger(teacher.monthlySalary) || teacher.monthlySalary === null || teacher.monthlySalary <= 0) {
+        throw new SalaryPaymentError(422, 'Set a valid monthly salary in the teacher profile before recording payment.');
+      }
+      const record: Omit<TeacherSalaryPayment, 'id'> = {
+        ...parsed.data,
+        teacherId: id.data,
+        amount: teacher.monthlySalary,
+        monthlySalary: teacher.monthlySalary,
+        createdAt: now,
+        createdBy: config.adminEmail,
+      };
+      transaction.create(paymentReference, record);
+      transaction.create(salaryMonthReference, {
+        salaryMonth: parsed.data.salaryMonth,
+        monthlySalary: teacher.monthlySalary,
+        amountPaid: teacher.monthlySalary,
+        paymentId: paymentReference.id,
+        paymentDate: parsed.data.paymentDate,
+        createdAt: now,
+        updatedAt: now,
+      });
+      return { id: paymentReference.id, ...record };
+    });
+    res.status(201).json({ success: true, item: payment });
+  } catch (error) {
+    if (error instanceof SalaryPaymentError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    console.error('Could not record teacher salary payment:', error);
+    res.status(500).json({ success: false, message: 'Could not record this salary payment.' });
+  }
+});
+
+adminRouter.get('/teachers', preventAdminDataCaching, requireAdmin, async (_req, res) => {
   try {
     const snapshot = await getDb().collection(config.teacherCollection).orderBy('createdAt', 'desc').limit(1001).get();
     const truncated = snapshot.docs.length > 1000;
@@ -402,8 +679,7 @@ adminRouter.get('/teachers', requireAdmin, async (_req, res) => {
   }
 });
 
-adminRouter.post('/teachers', requireAdmin, async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
+adminRouter.post('/teachers', preventAdminDataCaching, requireAdmin, async (req, res) => {
   const parsed = teacherRecordSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(422).json({ success: false, message: 'Check the teacher details, contact information, joining date, and salary.' });
@@ -424,8 +700,7 @@ adminRouter.post('/teachers', requireAdmin, async (req, res) => {
   }
 });
 
-adminRouter.put('/teachers/:id', requireAdmin, async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
+adminRouter.put('/teachers/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   const parsed = teacherRecordSchema.safeParse(req.body);
   if (!id.success || !parsed.success) {
@@ -453,8 +728,7 @@ adminRouter.put('/teachers/:id', requireAdmin, async (req, res) => {
   }
 });
 
-adminRouter.delete('/teachers/:id', requireAdmin, async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
+adminRouter.delete('/teachers/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   if (!id.success) {
     res.status(422).json({ success: false, message: 'Invalid teacher record.' });
@@ -465,6 +739,14 @@ adminRouter.delete('/teachers/:id', requireAdmin, async (req, res) => {
     const existing = await reference.get();
     if (!existing.exists) {
       res.status(404).json({ success: false, message: 'Teacher record not found.' });
+      return;
+    }
+    const salaryHistory = await getDb().collection(config.teacherSalaryCollection)
+      .where('teacherId', '==', id.data)
+      .limit(1)
+      .get();
+    if (!salaryHistory.empty) {
+      res.status(409).json({ success: false, message: 'This teacher has salary payment history. Change the employment status to inactive instead of deleting the record.' });
       return;
     }
     await reference.delete();

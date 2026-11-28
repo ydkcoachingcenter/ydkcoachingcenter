@@ -57,6 +57,21 @@ export interface StudentFeeCollection extends StudentFeeCollectionInput {
   createdAt: string;
   createdBy: string;
 }
+export interface TeacherSalaryPaymentInput {
+  salaryMonth: string;
+  paymentDate: string;
+  method: FeePaymentMethod;
+  reference: string;
+  note: string;
+}
+export interface TeacherSalaryPayment extends TeacherSalaryPaymentInput {
+  id: string;
+  teacherId: string;
+  amount: number;
+  monthlySalary: number;
+  createdAt: string;
+  createdBy: string;
+}
 export interface TeacherRecordInput {
   teacherName: string;
   phone: string;

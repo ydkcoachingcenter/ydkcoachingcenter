@@ -14,6 +14,7 @@ export const config = {
   studentCollection: process.env.STUDENT_COLLECTION ?? 'students',
   studentFeeCollection: process.env.STUDENT_FEE_COLLECTION ?? 'student_fee_collections',
   teacherCollection: process.env.TEACHER_COLLECTION ?? 'teachers',
+  teacherSalaryCollection: process.env.TEACHER_SALARY_COLLECTION ?? 'teacher_salary_payments',
   contentCollection: process.env.SITE_CONTENT_COLLECTION ?? 'site_content',
   adminEmail: process.env.ADMIN_EMAIL ?? 'ydkcoachingcenter@gmail.com',
   serviceAccountPath: process.env.FIREBASE_SERVICE_ACCOUNT_PATH,

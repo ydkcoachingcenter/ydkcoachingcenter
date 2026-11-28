@@ -93,6 +93,72 @@ interface TeacherRecord {
   updatedAt: string;
 }
 
+interface TeacherSalaryPayment {
+  id: string;
+  teacherId: string;
+  salaryMonth: string;
+  paymentDate: string;
+  amount: number;
+  monthlySalary: number;
+  method: StudentFeeCollection['method'];
+  reference: string;
+  note: string;
+  createdAt: string;
+  createdBy: string;
+}
+
+interface DashboardStudent {
+  id: string;
+  studentName: string;
+  classLevel: string;
+  board: string;
+  monthlyFee: number;
+  collected: number;
+  due: number;
+}
+
+interface DashboardFeeCollection {
+  id: string;
+  studentName: string;
+  classLevel: string;
+  board: string;
+  amount: number;
+  paymentDate: string;
+  feeMonths: string[];
+}
+
+interface DashboardTeacher {
+  id: string;
+  teacherName: string;
+  monthlySalary: number;
+}
+
+interface DashboardSalaryPayment {
+  id: string;
+  teacherName: string;
+  amount: number;
+  paymentDate: string;
+  salaryMonth: string;
+}
+
+interface AdminDashboardResponse extends ApiError {
+  month: string;
+  students: { total: number; active: number };
+  teachers: { total: number; active: number };
+  fees: {
+    collected: number;
+    due: number;
+    dueStudents: DashboardStudent[];
+    collectedStudents: DashboardFeeCollection[];
+  };
+  salaries: {
+    paid: number;
+    due: number;
+    dueTeachers: DashboardTeacher[];
+    paidTeachers: DashboardSalaryPayment[];
+  };
+}
+
 interface ListResponse<T> extends ApiError {
   items: T[];
   truncated?: boolean;
@@ -242,7 +308,7 @@ function showLogin(): void {
 
   root.replaceChildren(
     el('main', { class: 'login-card' },
-      el('div', { class: 'admin-brand-mark', 'aria-hidden': 'true' }, 'Y'),
+      el('img', { class: 'admin-brand-logo', src: '/assets/images/logo.jpeg', alt: 'YDK Coaching Center logo' }),
       el('p', { class: 'admin-kicker' }, 'YDK COACHING CENTER'),
       el('h1', {}, 'Welcome back'),
       el('p', { class: 'login-description' }, 'Sign in to manage your website.'),
@@ -283,7 +349,7 @@ function showForgotPassword(): void {
   });
   root.replaceChildren(
     el('main', { class: 'login-card' },
-      el('div', { class: 'admin-brand-mark', 'aria-hidden': 'true' }, 'Y'),
+      el('img', { class: 'admin-brand-logo', src: '/assets/images/logo.jpeg', alt: 'YDK Coaching Center logo' }),
       el('p', { class: 'admin-kicker' }, 'ACCOUNT RECOVERY'),
       el('h1', {}, 'Reset password'),
       el('p', { class: 'login-description' }, 'We will email a secure password reset link to the admin account.'),
@@ -301,19 +367,19 @@ function adminShell(
   if (!root) return;
   clearPreviewListener();
 
-  const navItems: Array<{ id: AdminSection; label: string; icon: string }> = [
-    { id: 'dashboard', label: 'Dashboard', icon: 'D' },
-    { id: 'pages', label: 'Pages', icon: 'P' },
-    { id: 'media', label: 'Media', icon: 'M' },
-    { id: 'settings', label: 'Shared content', icon: 'S' },
-    { id: 'students', label: 'Students', icon: 'T' },
-    { id: 'teachers', label: 'Teachers', icon: 'F' },
-    { id: 'inquiries', label: 'Enquiries', icon: 'E' },
-    { id: 'reviews', label: 'Reviews', icon: 'R' },
+  const navItems: Array<{ id: AdminSection; label: string }> = [
+    { id: 'dashboard', label: 'Dashboard' },
+    { id: 'pages', label: 'Pages' },
+    { id: 'media', label: 'Media' },
+    { id: 'settings', label: 'Shared content' },
+    { id: 'students', label: 'Students' },
+    { id: 'teachers', label: 'Teachers' },
+    { id: 'inquiries', label: 'Enquiries' },
+    { id: 'reviews', label: 'Reviews' },
   ];
 
   const nav = el('nav', { class: 'wp-sidebar', 'aria-label': 'Admin navigation' });
-  navItems.forEach(({ id, label, icon }) => {
+  navItems.forEach(({ id, label }) => {
     const item = el(
       'button',
       {
@@ -321,7 +387,6 @@ function adminShell(
         type: 'button',
         ...(active === id ? { 'aria-current': 'page' } : {}),
       },
-      el('span', { class: 'wp-nav-icon', 'aria-hidden': 'true' }, icon),
       el('span', {}, label),
     );
     item.addEventListener('click', () => navigate(() => {
@@ -355,7 +420,7 @@ function adminShell(
   root.replaceChildren(
     el('header', { class: 'wp-topbar' },
       el('a', { class: 'wp-brand', href: '/' },
-        el('span', { class: 'wp-brand-mark', 'aria-hidden': 'true' }, 'Y'),
+        el('img', { class: 'wp-brand-logo', src: '/assets/images/logo.jpeg', alt: 'YDK Coaching Center logo' }),
         el('span', {}, 'YDK ', el('strong', {}, 'Admin')),
       ),
       el('div', { class: 'wp-topbar-actions' },
@@ -380,69 +445,115 @@ function adminShell(
   );
 }
 
-function cardLink(
-  title: string,
-  description: string,
-  label: string,
-  action: () => void,
-  icon: string,
-): HTMLElement {
-  const card = el('button', { class: 'wp-action-card', type: 'button' },
-    el('span', { class: 'wp-action-icon', 'aria-hidden': 'true' }, icon),
-    el('span', { class: 'wp-action-card-copy' },
-      el('strong', {}, title),
-      el('span', {}, description),
-      el('span', { class: 'wp-action-link' }, label),
-    ),
-    el('span', { class: 'wp-card-arrow', 'aria-hidden': 'true' }, '→'),
-  );
-  card.addEventListener('click', action);
-  return card;
-}
-
-async function showDashboard(): Promise<void> {
+async function showDashboard(month = localDateInputValue().slice(0, 7)): Promise<void> {
   try {
     await api('/api/admin/session');
   } catch (error) {
     showLogin();
-    if (!(error instanceof Error) || !error.message.toLowerCase().includes('log in')) {
-      showLoadError(error);
-    }
+    if (!(error instanceof Error) || !error.message.toLowerCase().includes('log in')) showLoadError(error);
     return;
   }
+
+  let summary: AdminDashboardResponse;
+  try {
+    summary = await api<AdminDashboardResponse>(`/api/admin/dashboard?month=${encodeURIComponent(month)}`);
+  } catch (error) {
+    adminShell('dashboard', 'Dashboard', 'Monthly student collections, dues, and teacher payroll.', el('div', { class: 'wp-empty-state' }, 'Could not load dashboard totals.'));
+    showLoadError(error);
+    return;
+  }
+
+  const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+  const monthFilter = el('input', { type: 'month', value: summary.month, 'aria-label': 'Filter dashboard by month' });
+  const table = (headers: string[], rows: HTMLTableRowElement[], emptyMessage: string): HTMLElement =>
+    el('div', { class: 'wp-table-wrap' },
+      el('table', { class: 'wp-table wp-dashboard-table' },
+        el('thead', {}, el('tr', {}, ...headers.map((header) => el('th', {}, header)))),
+        el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: String(headers.length) }, emptyMessage))])),
+      ),
+    );
+  const studentDues = summary.fees.dueStudents.map((student) => el('tr', {},
+    el('td', {}, el('strong', { class: 'wp-student-name' }, student.studentName), el('span', { class: 'wp-student-subline' }, `${student.classLevel} · ${student.board}`)),
+    el('td', {}, money.format(student.monthlyFee)),
+    el('td', {}, money.format(student.collected)),
+    el('td', { class: 'wp-dashboard-amount is-due' }, money.format(student.due)),
+  ));
+  const feeCollections = summary.fees.collectedStudents.map((student) => el('tr', {},
+    el('td', {}, el('strong', { class: 'wp-student-name' }, student.studentName), el('span', { class: 'wp-student-subline' }, `${student.classLevel} · ${student.board}`)),
+    el('td', {}, student.feeMonths.join(', ')),
+    el('td', {}, student.paymentDate),
+    el('td', { class: 'wp-dashboard-amount' }, money.format(student.amount)),
+  ));
+  const salaryDues = summary.salaries.dueTeachers.map((teacher) => el('tr', {},
+    el('td', {}, teacher.teacherName),
+    el('td', { class: 'wp-dashboard-amount is-due' }, money.format(teacher.monthlySalary)),
+  ));
+  const salaryPayments = summary.salaries.paidTeachers.map((teacher) => el('tr', {},
+    el('td', {}, teacher.teacherName),
+    el('td', {}, teacher.salaryMonth),
+    el('td', {}, teacher.paymentDate),
+    el('td', { class: 'wp-dashboard-amount' }, money.format(teacher.amount)),
+  ));
+
   const content = el('section', { class: 'wp-dashboard-content' },
-    el('div', { class: 'wp-welcome-panel' },
+    el('div', { class: 'wp-dashboard-toolbar' },
       el('div', {},
-        el('p', { class: 'wp-eyebrow' }, 'YOUR WEBSITE, YOUR WAY'),
-        el('h2', {}, 'Good to see you.'),
-        el('p', {}, 'Update your public pages, manage student enquiries, and review feedback from one place.'),
+        el('h2', {}, 'Monthly overview'),
+        el('p', {}, 'Filter receipts by payment date and compare them with fee and payroll obligations for a selected month.'),
       ),
-      el('a', { class: 'wp-button is-primary', href: '#pages' }, 'Edit website'),
+      el('label', { class: 'wp-dashboard-month' }, 'Report month', monthFilter),
     ),
-    el('div', { class: 'wp-section-heading' },
-      el('div', {},
-        el('h2', {}, 'Manage your website'),
-        el('p', {}, 'Choose what you would like to work on.'),
-      ),
+    el('div', { class: 'wp-dashboard-stats' },
+      dashboardStat('Students', String(summary.students.total), `${summary.students.active} active`),
+      dashboardStat('Teachers', String(summary.teachers.total), `${summary.teachers.active} active`),
+      dashboardStat('Fees collected', money.format(summary.fees.collected), `${summary.fees.collectedStudents.length} students made payments`),
+      dashboardStat('Fees due', money.format(summary.fees.due), `${summary.fees.dueStudents.length} students have balances`, 'is-warning'),
+      dashboardStat('Salaries paid', money.format(summary.salaries.paid), `${summary.salaries.paidTeachers.length} payouts in report month`),
+      dashboardStat('Salaries due', money.format(summary.salaries.due), `${summary.salaries.dueTeachers.length} teachers pending`, 'is-warning'),
     ),
-    el('div', { class: 'wp-action-grid' },
-      cardLink('Pages', 'Edit page content and preview changes.', 'Open Pages', showPages, 'P'),
-      cardLink('Media library', 'Update the images used across the site.', 'Open Media', () => { void showMedia(); }, 'M'),
-      cardLink('Student records', 'Maintain enrolments, guardian details, and fee balances.', 'Manage Students', () => { void showStudents(); }, 'T'),
-      cardLink('Teacher records', 'Manage teacher contacts, subjects, and employment details.', 'Manage Teachers', () => { void showTeachers(); }, 'F'),
-      cardLink('Enquiries', 'Review and update student enquiry status.', 'View Enquiries', () => { void showInquiries(); }, 'E'),
-      cardLink('Reviews', 'Moderate reviews submitted by students and parents.', 'Manage Reviews', () => { void showReviews(); }, 'R'),
+    el('p', { class: 'wp-dashboard-note' }, 'Collected fees and salaries are filtered by payment date. Fee and salary dues are balances for the selected fee/payroll month. Fee dues include active students enrolled by that month; salary dues include active or on-leave teachers who joined by that month.'),
+    el('div', { class: 'wp-dashboard-detail-grid' },
+      dashboardTableCard('Students with fees due', 'Outstanding balances for this month.', ['Student', 'Monthly fee', 'Collected', 'Due'], studentDues, 'No student fee balances are due for this month.', table),
+      dashboardTableCard('Student collections', 'Receipts recorded during the selected calendar month.', ['Student', 'Applied fee month(s)', 'Latest payment', 'Collected'], feeCollections, 'No student fees have been recorded for this month.', table),
+      dashboardTableCard('Teacher salaries due', 'Full monthly salary still to be paid.', ['Teacher', 'Salary due'], salaryDues, 'All monthly salaries are paid or no salaries are due.', table),
+      dashboardTableCard('Teacher salaries paid', 'Salary payouts made during the selected calendar month.', ['Teacher', 'Salary month', 'Paid on', 'Amount'], salaryPayments, 'No teacher salaries have been recorded for this month.', table),
     ),
-    el('div', { class: 'wp-dashboard-tip' },
-      el('strong', {}, 'A simple editing workflow'),
-      el('span', {}, 'Choose a page, edit a section, check the live preview, then save your changes.'),
+    el('div', { class: 'wp-dashboard-quick-links' },
+      el('button', { class: 'wp-button', type: 'button' }, 'Manage students'),
+      el('button', { class: 'wp-button', type: 'button' }, 'Manage teachers'),
+      el('button', { class: 'wp-button', type: 'button' }, 'Edit website'),
     ),
   );
-  adminShell('dashboard', 'Dashboard', 'Your website workspace.', content);
-  content.querySelector<HTMLAnchorElement>('.wp-welcome-panel .wp-button')?.addEventListener('click', (event) => {
-    event.preventDefault();
-    showPages();
+  monthFilter.addEventListener('change', () => {
+    if (monthFilter.value) void showDashboard(monthFilter.value);
   });
+  const quickLinks = content.querySelectorAll<HTMLButtonElement>('.wp-dashboard-quick-links button');
+  quickLinks[0]?.addEventListener('click', () => { void showStudents(); });
+  quickLinks[1]?.addEventListener('click', () => { void showTeachers(); });
+  quickLinks[2]?.addEventListener('click', showPages);
+  adminShell('dashboard', 'Dashboard', 'Monthly student collections, dues, and teacher payroll.', content);
+}
+
+function dashboardStat(label: string, value: string, detail: string, variant = ''): HTMLElement {
+  return el('article', { class: `wp-dashboard-stat ${variant}` },
+    el('span', {}, label),
+    el('strong', {}, value),
+    el('small', {}, detail),
+  );
+}
+
+function dashboardTableCard(
+  title: string,
+  subtitle: string,
+  headers: string[],
+  rows: HTMLTableRowElement[],
+  emptyMessage: string,
+  createTable: (headers: string[], rows: HTMLTableRowElement[], emptyMessage: string) => HTMLElement,
+): HTMLElement {
+  return el('section', { class: 'wp-dashboard-table-card' },
+    el('div', { class: 'wp-dashboard-card-heading' }, el('h3', {}, title), el('p', {}, subtitle)),
+    createTable(headers, rows, emptyMessage),
+  );
 }
 
 function showPages(): void {
@@ -1394,7 +1505,7 @@ function showTeacherForm(teacher?: TeacherRecord): void {
         field('Employment status', status),
         field('Monthly salary in INR (optional)', monthlySalary),
       ),
-      el('p', { class: 'wp-field-help' }, 'Salary is stored as a private monthly amount, not as payroll or payment history.'),
+      el('p', { class: 'wp-field-help' }, 'Use the Salary action on a teacher record to record one full salary payment per month.'),
     ),
     el('div', { class: 'wp-student-form-actions' }, feedback, cancel, saveButton),
   );
@@ -1474,9 +1585,11 @@ async function showTeachers(notice?: string): Promise<void> {
       const rows = visible.map((record) => {
         const edit = el('button', { class: 'wp-table-action', type: 'button' }, 'Edit');
         edit.addEventListener('click', () => navigate(() => showTeacherForm(record)));
+        const salary = el('button', { class: 'wp-table-action', type: 'button' }, 'Salary');
+        salary.addEventListener('click', () => navigate(() => { void showTeacherSalaries(record); }));
         const remove = el('button', { class: 'wp-table-action is-danger', type: 'button' }, 'Delete');
         remove.addEventListener('click', async () => {
-          if (!window.confirm(`Permanently delete the record for ${record.teacherName}? This cannot be undone.`)) return;
+          if (!window.confirm(`Permanently delete the record for ${record.teacherName}? Records with salary payment history must be marked inactive instead.`)) return;
           remove.disabled = true;
           try {
             await api(`/api/admin/teachers/${encodeURIComponent(record.id)}`, { method: 'DELETE' });
@@ -1503,7 +1616,7 @@ async function showTeachers(notice?: string): Promise<void> {
           el('td', {}, record.joiningDate),
           el('td', {}, record.monthlySalary === null ? 'Not added' : money.format(record.monthlySalary)),
           el('td', {}, statusBadge),
-          el('td', { class: 'wp-student-actions' }, edit, remove),
+          el('td', { class: 'wp-student-actions' }, salary, edit, remove),
         );
       });
       tableBody.replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '7', class: 'wp-student-empty' }, 'No teacher records match these filters.'))]));
@@ -1542,6 +1655,183 @@ async function showTeachers(notice?: string): Promise<void> {
       return;
     }
     adminShell('teachers', 'Teacher records', 'Private teacher contact, employment, and salary information.', el('div', { class: 'wp-empty-state' }, 'Could not load teacher records.'));
+    showLoadError(error);
+  }
+}
+
+async function showTeacherSalaries(teacher: TeacherRecord, notice?: string): Promise<void> {
+  try {
+    const response = await api<ListResponse<TeacherSalaryPayment>>(
+      `/api/admin/teachers/${encodeURIComponent(teacher.id)}/salaries`,
+    );
+    const records = response.items;
+    const currentMonth = localDateInputValue().slice(0, 7);
+    const joiningMonth = teacher.joiningDate.slice(0, 7);
+    const profileSalary = Number.isSafeInteger(teacher.monthlySalary) && teacher.monthlySalary !== null && teacher.monthlySalary > 0
+      ? teacher.monthlySalary
+      : 0;
+    const monthInput = el('input', {
+      type: 'month',
+      min: joiningMonth,
+      value: currentMonth < joiningMonth ? joiningMonth : currentMonth,
+      required: '',
+    });
+    const salaryValue = el('strong', {});
+    const paidValue = el('strong', {});
+    const dueValue = el('strong', {});
+    const statusValue = el('span', { class: 'wp-student-status' });
+    const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+
+    const getSummary = (salaryMonth: string): { salary: number; paid: number; due: number; status: string; alreadyPaid: boolean } => {
+      const payment = records.find((record) => record.salaryMonth === salaryMonth);
+      const salary = payment?.monthlySalary ?? profileSalary;
+      const eligible = salaryMonth >= joiningMonth && salary > 0;
+      const paid = payment?.amount ?? 0;
+      return {
+        salary,
+        paid,
+        due: eligible && !payment ? salary : 0,
+        status: salaryMonth < joiningMonth ? 'Not joined' : salary <= 0 ? 'Salary not set' : payment ? 'Paid' : 'Due',
+        alreadyPaid: Boolean(payment),
+      };
+    };
+
+    const updateSummary = (): void => {
+      const summary = getSummary(monthInput.value);
+      salaryValue.textContent = summary.salary > 0 ? money.format(summary.salary) : 'Not set';
+      paidValue.textContent = money.format(summary.paid);
+      dueValue.textContent = money.format(summary.due);
+      statusValue.textContent = summary.status;
+      statusValue.className = `wp-student-status is-${summary.status.toLowerCase().replace(/\s+/g, '-')}`;
+      saveButton.disabled = summary.alreadyPaid || summary.salary <= 0 || monthInput.value < joiningMonth;
+    };
+
+    const paymentDate = el('input', { name: 'paymentDate', type: 'date', required: '' });
+    paymentDate.value = localDateInputValue();
+    const method = el('select', { name: 'method', required: '' },
+      el('option', { value: 'cash' }, 'Cash'),
+      el('option', { value: 'upi' }, 'UPI'),
+      el('option', { value: 'bank_transfer' }, 'Bank transfer'),
+      el('option', { value: 'cheque' }, 'Cheque'),
+      el('option', { value: 'other' }, 'Other'),
+    );
+    const reference = el('input', { name: 'reference', type: 'text', maxlength: '120', placeholder: 'Optional receipt/transaction reference' });
+    const note = el('textarea', { name: 'note', rows: '2', maxlength: '500', placeholder: 'Optional note' });
+    const feedback = el('p', { class: 'wp-student-feedback', role: 'alert', 'aria-live': 'polite' });
+    const saveButton = el('button', { class: 'wp-button is-primary', type: 'submit' }, 'Record full salary payment');
+    const form = el('form', { class: 'wp-student-form wp-fee-collection-form' },
+      el('section', { class: 'wp-student-form-section' },
+        el('h2', {}, 'Record monthly salary'),
+        el('div', { class: 'wp-student-fields-grid' },
+          el('label', { class: 'wp-student-field' }, 'Payment date', paymentDate),
+          el('label', { class: 'wp-student-field' }, 'Payment method', method),
+          el('label', { class: 'wp-student-field' }, 'Receipt/transaction reference (optional)', reference),
+          el('label', { class: 'wp-student-field' }, 'Note (optional)', note),
+        ),
+        el('p', { class: 'wp-field-help' }, 'This records the entire monthly salary in one payment. Partial salary payments are not allowed.'),
+      ),
+      el('div', { class: 'wp-student-form-actions' }, feedback, saveButton),
+    );
+
+    monthInput.addEventListener('change', () => {
+      feedback.textContent = '';
+      updateSummary();
+    });
+    form.addEventListener('input', () => { hasUnsavedChanges = true; });
+    form.addEventListener('change', () => { hasUnsavedChanges = true; });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      feedback.textContent = '';
+      saveButton.disabled = true;
+      const formData = new FormData(form);
+      const body = {
+        salaryMonth: monthInput.value,
+        paymentDate: String(formData.get('paymentDate') ?? ''),
+        method: String(formData.get('method') ?? ''),
+        reference: String(formData.get('reference') ?? ''),
+        note: String(formData.get('note') ?? ''),
+      };
+      try {
+        await api(`/api/admin/teachers/${encodeURIComponent(teacher.id)}/salaries`, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        hasUnsavedChanges = false;
+        await showTeacherSalaries(teacher, 'Full monthly salary recorded.');
+      } catch (error) {
+        feedback.textContent = error instanceof Error ? error.message : 'Could not record this salary payment.';
+        saveButton.disabled = false;
+      }
+    });
+
+    const rows = records.map((record) => el('tr', {},
+      el('td', {}, record.salaryMonth),
+      el('td', {}, record.paymentDate),
+      el('td', {}, money.format(record.amount)),
+      el('td', {}, ({
+        cash: 'Cash',
+        upi: 'UPI',
+        bank_transfer: 'Bank transfer',
+        cheque: 'Cheque',
+        other: 'Other',
+      })[record.method]),
+      el('td', {}, record.reference || '—'),
+      el('td', {}, record.note || '—'),
+    ));
+    const back = el('button', { class: 'wp-back-button', type: 'button' }, '← Teacher records');
+    back.addEventListener('click', () => navigate(() => { void showTeachers(); }));
+    const content = el('section', { class: 'wp-students-page wp-student-fees-page' },
+      ...(notice ? [el('p', { class: 'wp-notice is-success', role: 'status' }, notice)] : []),
+      el('div', { class: 'wp-editor-toolbar' },
+        back,
+        el('span', { class: 'wp-status-pill' }, teacher.status === 'on_leave' ? 'On leave' : teacher.status),
+      ),
+      el('div', { class: 'wp-fee-student-heading' },
+        el('div', {},
+          el('h2', {}, teacher.teacherName),
+          el('p', {}, `${teacher.subjects} · ${teacher.phone}`),
+        ),
+        el('span', { class: 'wp-monthly-fee' }, profileSalary > 0 ? `Monthly salary ${money.format(profileSalary)}` : 'Monthly salary not set'),
+      ),
+      ...(profileSalary > 0 ? [] : [el('p', { class: 'wp-notice is-warning' }, 'Set a valid monthly salary in the teacher profile before recording payments.')]),
+      el('section', { class: 'wp-fee-summary-card' },
+        el('div', { class: 'wp-fee-summary-title' },
+          el('h2', {}, 'Monthly salary status'),
+          el('label', {}, 'Select month', monthInput),
+        ),
+        el('div', { class: 'wp-fee-summary-grid' },
+          el('div', { class: 'wp-fee-stat' }, el('span', {}, 'Salary amount'), salaryValue),
+          el('div', { class: 'wp-fee-stat' }, el('span', {}, 'Paid'), paidValue),
+          el('div', { class: 'wp-fee-stat' }, el('span', {}, 'Due'), dueValue),
+          el('div', { class: 'wp-fee-stat' }, el('span', {}, 'Status'), statusValue),
+        ),
+      ),
+      el('div', { class: 'wp-fee-content-grid' },
+        el('div', { class: 'wp-student-form-card' }, form),
+        el('section', { class: 'wp-fee-history-card' },
+          el('div', { class: 'wp-section-heading' }, el('div', {},
+            el('h2', {}, 'Salary payment history'),
+            el('p', {}, 'One full payment per month; amounts are snapshotted when paid.'),
+          )),
+          el('div', { class: 'wp-table-wrap' },
+            el('table', { class: 'wp-table wp-fee-table' },
+              el('thead', {}, el('tr', {},
+                ...['Salary month', 'Paid on', 'Amount', 'Method', 'Reference', 'Note'].map((label) => el('th', {}, label)),
+              )),
+              el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '6' }, 'No salary payments have been recorded yet.'))])),
+            ),
+          ),
+        ),
+      ),
+    );
+    adminShell('teachers', 'Teacher salary', 'Record full monthly salary payments and review payment history.', content);
+    updateSummary();
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes('log in')) {
+      showLogin();
+      return;
+    }
+    adminShell('teachers', 'Teacher salary', 'Record full monthly salary payments and review payment history.', el('div', { class: 'wp-empty-state' }, 'Could not load salary history.'));
     showLoadError(error);
   }
 }
