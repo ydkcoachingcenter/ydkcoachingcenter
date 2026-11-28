@@ -151,7 +151,17 @@ if (reviewList) {
       reviewList.replaceChildren(state);
     }
   };
-  void loadReviews();
+  if ('IntersectionObserver' in window) {
+    const reviewObserver = new IntersectionObserver((entries, observer) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        void loadReviews();
+      }
+    }, { rootMargin: '250px' });
+    reviewObserver.observe(reviewList);
+  } else {
+    void loadReviews();
+  }
 }
 
 const reviewForm = document.querySelector<HTMLFormElement>('#reviewForm');

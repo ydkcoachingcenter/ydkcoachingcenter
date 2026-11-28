@@ -22,8 +22,8 @@ app.use(helmet({
     directives: {
       defaultSrc: ["'self'"],
       imgSrc: ["'self'", 'data:', 'https://res.cloudinary.com'],
-      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-      fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      fontSrc: ["'self'"],
       connectSrc: ["'self'", 'https://identitytoolkit.googleapis.com', 'https://api.cloudinary.com'],
     },
   },
@@ -34,7 +34,9 @@ app.use(cookieParser());
 app.get('/health', (_req, res) => { res.json({ ok: true }); });
 app.get('/api/content', async (_req, res) => {
   try {
-    res.json({ success: true, values: await readSiteContent() });
+    const values = await readSiteContent();
+    res.set('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+    res.json({ success: true, values });
   } catch (error) {
     console.error('Could not load public site content:', error);
     res.status(503).json({ success: false, message: 'Website content is temporarily unavailable.' });
@@ -43,7 +45,14 @@ app.get('/api/content', async (_req, res) => {
 app.use('/api/inquiry', inquiryRouter);
 app.use('/api/reviews', reviewsRouter);
 app.use('/api/admin', adminRouter);
-app.use(express.static(publicDir, { extensions: ['html'] }));
+app.use(express.static(publicDir, {
+  extensions: ['html'],
+  setHeaders: (res, filePath) => {
+    if (path.extname(filePath) !== '.html') {
+      res.set('Cache-Control', 'public, max-age=300, s-maxage=300');
+    }
+  },
+}));
 
 app.use('/api', (_req, res) => { res.status(404).json({ success: false, message: 'Not found.' }); });
 app.use((_req, res) => { res.status(404).sendFile(path.join(publicDir, 'index.html')); });

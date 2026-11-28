@@ -3,20 +3,43 @@ import { getDb } from './firebase.js';
 import { config } from './config.js';
 import { DEFAULT_SITE_CONTENT, SITE_CONTENT_FIELDS } from './site-content.js';
 
+const SITE_CONTENT_CACHE_MS = 60_000;
+let cachedContent: { values: Record<string, string>; expiresAt: number } | undefined;
+let pendingRead: Promise<Record<string, string>> | undefined;
+let cacheGeneration = 0;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export async function readSiteContent(): Promise<Record<string, string>> {
-  const snapshot = await getDb().collection(config.contentCollection).doc('public').get();
-  const values = { ...DEFAULT_SITE_CONTENT };
-  const stored = snapshot.get('values') as unknown;
-  if (!isRecord(stored)) return values;
-  for (const { key } of SITE_CONTENT_FIELDS) {
-    const value = stored[key];
-    if (typeof value === 'string') values[key] = value;
+  if (cachedContent && cachedContent.expiresAt > Date.now()) {
+    return { ...cachedContent.values };
   }
-  return values;
+  if (pendingRead) return { ...await pendingRead };
+
+  const generation = cacheGeneration;
+  const loading = (async () => {
+    const snapshot = await getDb().collection(config.contentCollection).doc('public').get();
+    const values = { ...DEFAULT_SITE_CONTENT };
+    const stored = snapshot.get('values') as unknown;
+    if (isRecord(stored)) {
+      for (const { key } of SITE_CONTENT_FIELDS) {
+        const value = stored[key];
+        if (typeof value === 'string') values[key] = value;
+      }
+    }
+    if (generation === cacheGeneration) {
+      cachedContent = { values, expiresAt: Date.now() + SITE_CONTENT_CACHE_MS };
+    }
+    return values;
+  })();
+  pendingRead = loading;
+  try {
+    return { ...await loading };
+  } finally {
+    if (pendingRead === loading) pendingRead = undefined;
+  }
 }
 
 export async function saveSiteContent(values: Record<string, string>): Promise<void> {
@@ -24,4 +47,7 @@ export async function saveSiteContent(values: Record<string, string>): Promise<v
     values,
     updatedAt: FieldValue.serverTimestamp(),
   });
+  cacheGeneration += 1;
+  cachedContent = { values: { ...values }, expiresAt: Date.now() + SITE_CONTENT_CACHE_MS };
+  pendingRead = undefined;
 }

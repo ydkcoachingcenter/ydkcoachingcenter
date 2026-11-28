@@ -53,7 +53,8 @@ reviewsRouter.get('/', async (_req, res) => {
       });
     }
     items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    res.set('Cache-Control', 'no-store').json({ success: true, items: items.slice(0, 12) });
+    res.set('Cache-Control', 'public, max-age=15, s-maxage=60, stale-while-revalidate=300')
+      .json({ success: true, items: items.slice(0, 12) });
   } catch (err) {
     console.error('Published review load failed:', err);
     res.status(500).json({ success: false, message: 'Could not load reviews.' });
