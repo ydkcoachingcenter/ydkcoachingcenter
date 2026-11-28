@@ -1,5 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
-import * as helmet from 'helmet';
+import { createRequire } from 'node:module';
 import cookieParser from 'cookie-parser';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,12 +8,14 @@ import { inquiryRouter } from './routes/inquiry.js';
 import { adminRouter } from './routes/admin.js';
 
 const app = express();
+const require = createRequire(import.meta.url);
+const helmet: () => express.RequestHandler = require('helmet');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '..', 'public');
 
 if (config.isProd) app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(helmet.default());
+app.use(helmet());
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 
