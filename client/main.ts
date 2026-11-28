@@ -1,17 +1,4 @@
-interface Teacher { name: string; subject: string; info: string; classes: string; color: string }
 interface ApiReply { success: boolean; message?: string }
-
-// ---- Teachers: edit this list with your real faculty ----
-const TEACHERS: Teacher[] = [
-  { name: 'Mr. A. Sharma', subject: 'Mathematics', info: 'M.Sc. Maths · 12 yrs', classes: 'Class 6–12', color: '#f2b632' },
-  { name: 'Ms. R. Das', subject: 'Physics', info: 'M.Sc. Physics · 9 yrs', classes: 'Class 9–12', color: '#8fd3b6' },
-  { name: 'Dr. S. Roy', subject: 'Chemistry', info: 'Ph.D. Chemistry · 15 yrs', classes: 'Class 9–12', color: '#f4a38c' },
-  { name: 'Ms. P. Sen', subject: 'Biology', info: 'M.Sc. Zoology · 8 yrs', classes: 'Class 9–12', color: '#b8c7f2' },
-  { name: 'Mr. K. Ghosh', subject: 'Accountancy', info: 'M.Com, CA Inter · 10 yrs', classes: 'Class 11–12', color: '#f2b632' },
-  { name: 'Ms. T. Basu', subject: 'Economics', info: 'M.A. Economics · 7 yrs', classes: 'Class 11–12', color: '#8fd3b6' },
-  { name: 'Mr. D. Paul', subject: 'History & Pol. Sci.', info: 'M.A. History · 11 yrs', classes: 'Class 6–12', color: '#f4a38c' },
-  { name: 'Ms. N. Singh', subject: 'English', info: 'M.A. English · 10 yrs', classes: 'Class 1–12', color: '#b8c7f2' },
-];
 
 const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document): T => {
   const el = root.querySelector<T>(sel);
@@ -20,50 +7,42 @@ const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = docu
 };
 const $$ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document): T[] =>
   Array.from(root.querySelectorAll<T>(sel));
-const esc = (s: string): string =>
-  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
-
-const initials = (name: string): string =>
-  name.replace(/^(Mr|Ms|Dr)\.\s*/, '').split(' ').map((w) => w[0] ?? '').join('').slice(0, 2);
-
-$('#teacherGrid').innerHTML = TEACHERS.map((t) => `
-  <article class="card teacher">
-    <div class="avatar" style="background:${t.color}">${esc(initials(t.name))}</div>
-    <h3>${esc(t.name)}</h3><p>${esc(t.subject)}</p><small>${esc(t.info)}</small>
-    <span class="tag">${esc(t.classes)}</span>
-  </article>`).join('');
 
 $('#yr').textContent = String(new Date().getFullYear());
 
 // Mobile menu
-const burger = $('.burger');
+const menuButton = $<HTMLButtonElement>('.menu-toggle');
 const menu = $('#menu');
-burger.addEventListener('click', () => burger.setAttribute('aria-expanded', String(menu.classList.toggle('open'))));
-$$('#menu a').forEach((a) => a.addEventListener('click', () => menu.classList.remove('open')));
+const closeMenu = (): void => {
+  menu.classList.remove('open');
+  menuButton.setAttribute('aria-expanded', 'false');
+  menuButton.setAttribute('aria-label', 'Open navigation');
+};
+menuButton.addEventListener('click', () => {
+  const isOpen = menu.classList.toggle('open');
+  menuButton.setAttribute('aria-expanded', String(isOpen));
+  menuButton.setAttribute('aria-label', isOpen ? 'Close navigation' : 'Open navigation');
+});
+$$('#menu a').forEach((a) => a.addEventListener('click', closeMenu));
 
 // Stream tabs
-$$<HTMLButtonElement>('.tabs button').forEach((btn) =>
-  btn.addEventListener('click', () => {
-    $$('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
-    $$('.panel').forEach((p) => { p.hidden = p.id !== btn.dataset['tab']; });
-  }));
-
-// Count-up stats
-const io = new IntersectionObserver((entries) => entries.forEach((e) => {
-  if (!e.isIntersecting) return;
-  const el = e.target as HTMLElement;
-  const end = Number(el.dataset['count']);
-  const plus = 'plus' in el.dataset;
-  const step = Math.max(1, Math.ceil(end / 30));
-  let n = 0;
-  const timer = window.setInterval(() => {
-    n = Math.min(end, n + step);
-    el.textContent = String(n) + (n === end && plus ? '+' : '');
-    if (n === end) window.clearInterval(timer);
-  }, 40);
-  io.unobserve(el);
-}), { threshold: 0.6 });
-$$('[data-count]').forEach((el) => io.observe(el));
+const tabs = $$<HTMLButtonElement>('.tabs button');
+tabs.forEach((btn) => {
+  const activateTab = (): void => {
+    tabs.forEach((tab) => tab.setAttribute('aria-selected', String(tab === btn)));
+    $$('.panel').forEach((panel) => { panel.hidden = panel.id !== btn.dataset['tab']; });
+  };
+  btn.addEventListener('click', activateTab);
+  btn.addEventListener('keydown', (event: KeyboardEvent) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const direction = event.key === 'ArrowRight' ? 1 : -1;
+    const index = tabs.indexOf(btn);
+    const next = tabs[(index + direction + tabs.length) % tabs.length];
+    next?.focus();
+    next?.click();
+  });
+});
 
 // Enquiry form
 const form = $<HTMLFormElement>('#inquiryForm');
