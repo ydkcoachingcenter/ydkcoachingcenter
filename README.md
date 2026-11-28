@@ -34,7 +34,7 @@ ydk-coaching-ts/
    `match /{document=**} { allow read, write: if false; }`
 6. `npm run dev` and open http://localhost:3000 (admin: /admin/)
 
-Student reviews are saved to the `student_reviews` Firestore collection by default. They remain pending until an administrator approves them in `/admin/`; only approved reviews with publication consent appear on the homepage. The public review card displays the student's first name only. Set `REVIEW_COLLECTION` to use a different collection name.
+Student and parent reviews are saved to the `student_reviews` Firestore collection by default. They remain pending until an administrator approves them in `/admin/`; only approved reviews with publication consent appear on the homepage. Public review cards display the reviewer's first name and role only. Set `REVIEW_COLLECTION` to use a different collection name.
 
 ## Deploy to Vercel
 1. Push the project to GitHub and import the repository in Vercel. Vercel detects the Express app in `src/server.ts`; [vercel.json](./vercel.json) runs the `build` script to compile both the browser assets and server. Static files in `public/` are served by Vercel.

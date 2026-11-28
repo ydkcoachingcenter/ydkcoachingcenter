@@ -3,11 +3,12 @@ import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { getDb } from '../firebase.js';
 import { config } from '../config.js';
-import type { PublicReview, ReviewInput } from '../types.js';
+import { REVIEWER_TYPES, type PublicReview, type ReviewInput } from '../types.js';
 
 const cleanText = z.string().trim().transform((value) => value.replace(/<[^>]*>/g, ''));
 const submissionSchema = z.object({
   firstName: cleanText.pipe(z.string().min(1, 'Enter your first name.').max(40)),
+  reviewerType: z.enum(REVIEWER_TYPES),
   rating: z.number().int().min(1).max(5),
   reviewText: cleanText.pipe(z.string().min(10, 'Please write at least 10 characters.').max(800)),
   consent: z.literal(true, { errorMap: () => ({ message: 'Please confirm permission to publish your review.' }) }),
@@ -16,6 +17,7 @@ const submissionSchema = z.object({
 
 const publicReviewSchema = z.object({
   firstName: z.string(),
+  reviewerType: z.enum(REVIEWER_TYPES).optional(),
   rating: z.number().int().min(1).max(5),
   reviewText: z.string(),
   consent: z.literal(true),
@@ -44,6 +46,7 @@ reviewsRouter.get('/', async (_req, res) => {
       }
       items.push({
         firstName: parsed.data.firstName,
+        reviewerType: parsed.data.reviewerType ?? 'Student',
         rating: parsed.data.rating,
         reviewText: parsed.data.reviewText,
         createdAt: parsed.data.createdAt,

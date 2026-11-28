@@ -7,7 +7,7 @@ interface Row {
   classLevel: string; board?: string; courseType?: string; stream: string; subjects: string; message: string; status: Status; createdAt: string;
 }
 interface ReviewRow {
-  id: string; firstName: string; rating: number; reviewText: string;
+  id: string; firstName: string; reviewerType?: 'Student' | 'Parent'; rating: number; reviewText: string;
   consent: boolean; status: ReviewStatus; createdAt: string;
 }
 class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
@@ -119,6 +119,7 @@ function reviewRowEl(r: ReviewRow): HTMLTableRowElement {
   return el('tr', {},
     el('td', {}, fmtDate(r.createdAt)),
     el('td', {}, r.firstName),
+    el('td', {}, r.reviewerType ?? 'Student'),
     el('td', {}, `${r.rating} / 5`),
     el('td', {}, r.reviewText),
     el('td', {}, r.consent ? 'Confirmed' : 'Missing'),
@@ -127,7 +128,7 @@ function reviewRowEl(r: ReviewRow): HTMLTableRowElement {
 
 async function showReviews(): Promise<void> {
   const { items } = await api<{ items: ReviewRow[] }>('/api/admin/reviews');
-  const head = el('tr', {}, ...['Submitted', 'First name', 'Rating', 'Review', 'Consent', 'Moderation'].map((label) => el('th', {}, label)));
+  const head = el('tr', {}, ...['Submitted', 'First name', 'Reviewer', 'Rating', 'Review', 'Consent', 'Moderation'].map((label) => el('th', {}, label)));
   root.replaceChildren(
     adminHeader('reviews'),
     el('p', { class: 'admin-count' }, `Student reviews (${items.length})`),

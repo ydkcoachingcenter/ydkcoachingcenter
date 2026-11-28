@@ -1,5 +1,5 @@
 interface ApiReply { success: boolean; message?: string }
-interface PublicReview { firstName: string; rating: number; reviewText: string; createdAt: string }
+interface PublicReview { firstName: string; reviewerType: 'Student' | 'Parent'; rating: number; reviewText: string; createdAt: string }
 
 const $ = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document): T => {
   const el = root.querySelector<T>(sel);
@@ -136,7 +136,7 @@ if (reviewList) {
         quote.textContent = review.reviewText;
         const name = document.createElement('p');
         name.className = 'review-author';
-        name.textContent = `${review.firstName} · Student`;
+        name.textContent = `${review.firstName} · ${review.reviewerType}`;
         card.append(stars, quote, name);
         return card;
       });
@@ -160,11 +160,13 @@ if (reviewForm) {
     $$('.err', reviewForm).forEach((field) => field.classList.remove('err'));
     const data = Object.fromEntries(new FormData(reviewForm)) as Record<string, string>;
     const firstName = (data['firstName'] ?? '').trim();
+    const reviewerType = data['reviewerType'];
     const reviewText = (data['reviewText'] ?? '').trim();
     const rating = Number(data['rating']);
     const consent = reviewForm.elements.namedItem('consent');
     const invalid: string[] = [];
     if (!firstName) invalid.push('firstName');
+    if (reviewerType !== 'Student' && reviewerType !== 'Parent') invalid.push('reviewerType');
     if (reviewText.length < 10 || reviewText.length > 800) invalid.push('reviewText');
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) invalid.push('rating');
     const fields = invalid.map((name) => reviewForm.elements.namedItem(name) as HTMLElement);
@@ -187,7 +189,7 @@ if (reviewForm) {
       const res = await fetch('/api/reviews', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ firstName, rating, reviewText, consent: consent.checked, website: data['website'] ?? '' }),
+        body: JSON.stringify({ firstName, reviewerType, rating, reviewText, consent: consent.checked, website: data['website'] ?? '' }),
       });
       const out = (await res.json()) as ApiReply;
       if (!res.ok || !out.success) throw new Error(out.message ?? 'Could not submit your review.');

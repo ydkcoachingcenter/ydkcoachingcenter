@@ -117,23 +117,26 @@
   <section id="reviews" class="reviews-section">
     <div class="wrap">
       <div class="review-heading">
-        <p class="eyebrow"><span></span> Student voices</p>
+        <p class="eyebrow"><span></span> Student &amp; parent voices</p>
         <h2>Share your YDK<br>learning experience.</h2>
-        <p>Approved reviews appear here. Only your first name and review are shown publicly.</p>
+        <p>Students and parents can share their experience. Approved reviews show only the reviewer’s first name and role.</p>
       </div>
       <div class="reviews-grid">
         <div id="reviewList" class="review-list" role="region" aria-label="Published student reviews" aria-live="polite">
           <p class="review-state">Loading student reviews…</p>
         </div>
         <form id="reviewForm" class="review-form inquiry-form" novalidate>
-          <div class="form-heading"><span>YDK / STUDENT REVIEW</span><h3>Tell us what you think</h3></div>
+          <div class="form-heading"><span>YDK / STUDENT &amp; PARENT REVIEW</span><h3>Tell us what you think</h3></div>
           <label>First name<input name="firstName" required maxlength="40" autocomplete="given-name" placeholder="Your first name"></label>
+          <label>I am a<select name="reviewerType" required>
+            <option value="">Choose one</option><option>Student</option><option>Parent</option>
+          </select></label>
           <label>Your rating<select name="rating" required>
             <option value="">Choose a rating</option>
             <option value="5">5 — Excellent</option><option value="4">4 — Very good</option><option value="3">3 — Good</option><option value="2">2 — Fair</option><option value="1">1 — Needs improvement</option>
           </select></label>
           <label>Your review<textarea name="reviewText" required minlength="10" maxlength="800" rows="4" placeholder="Share your experience at YDK"></textarea></label>
-          <label class="review-consent"><input type="checkbox" name="consent" required><span>I agree to have my first name and review published if approved. If I’m under 18, my parent or guardian has agreed.</span></label>
+          <label class="review-consent"><input type="checkbox" name="consent" required><span>I agree to have my first name, role and review published if approved. If I’m under 18, my parent or guardian has agreed.</span></label>
           <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
           <button class="button form-submit" type="submit">Submit for review <span aria-hidden="true">↗</span></button>
           <p class="review-privacy">Reviews are checked by YDK before they appear publicly.</p>
