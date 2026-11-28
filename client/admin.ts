@@ -222,6 +222,8 @@ type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'branches' | 
 
 const root = document.querySelector<HTMLElement>('#app');
 const ADMIN_EMAIL = 'ydkcoachingcenter@gmail.com';
+const PORTAL_IDLE_MS = 30 * 60 * 1000;
+const PORTAL_HEARTBEAT_MS = 60 * 1000;
 
 const SITE_PAGES: SitePage[] = [
   {
@@ -266,6 +268,12 @@ let branchCache: BranchRecord[] = [];
 let currentSession: PortalSession | undefined;
 let hasUnsavedChanges = false;
 let activePreviewHandler: ((event: MessageEvent<unknown>) => void) | undefined;
+let portalIdleTimer: number | undefined;
+let portalHeartbeatTimer: number | undefined;
+let lastPortalActivityAt = 0;
+let lastPortalActivityRefreshAt = 0;
+let portalHeartbeatInFlight = false;
+let portalEndingSession = false;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -293,6 +301,106 @@ async function api<T extends ApiError>(path: string, options: RequestInit = {}):
     throw new Error(result.message || result.error || `Request failed (${response.status})`);
   }
   return result;
+}
+
+function stopPortalActivityMonitor(): void {
+  if (portalIdleTimer !== undefined) window.clearTimeout(portalIdleTimer);
+  if (portalHeartbeatTimer !== undefined) window.clearInterval(portalHeartbeatTimer);
+  portalIdleTimer = undefined;
+  portalHeartbeatTimer = undefined;
+  window.removeEventListener('pointerdown', recordPortalActivity);
+  window.removeEventListener('pointermove', recordPortalActivity);
+  window.removeEventListener('keydown', recordPortalActivity);
+  window.removeEventListener('touchstart', recordPortalActivity);
+  window.removeEventListener('scroll', recordPortalActivity);
+  document.removeEventListener('visibilitychange', handlePortalVisibility);
+}
+
+function schedulePortalIdleLogout(): void {
+  if (portalIdleTimer !== undefined) window.clearTimeout(portalIdleTimer);
+  const remaining = Math.max(0, PORTAL_IDLE_MS - (Date.now() - lastPortalActivityAt));
+  portalIdleTimer = window.setTimeout(() => { void endPortalSession(); }, remaining);
+}
+
+function recordPortalActivity(): void {
+  if (!currentSession || portalEndingSession) return;
+  const now = Date.now();
+  if (now - lastPortalActivityAt < 1000) return;
+  lastPortalActivityAt = now;
+  schedulePortalIdleLogout();
+}
+
+function isPortalAuthenticationError(error: unknown): boolean {
+  return error instanceof Error && error.message.toLowerCase().includes('log in');
+}
+
+async function refreshPortalSession(activityAt = lastPortalActivityAt, force = false): Promise<void> {
+  if ((!currentSession && !force) || portalEndingSession || portalHeartbeatInFlight) return;
+  portalHeartbeatInFlight = true;
+  try {
+    currentSession = await api<PortalSession>('/api/admin/session');
+    lastPortalActivityRefreshAt = Math.max(lastPortalActivityRefreshAt, activityAt);
+    if (force) startPortalActivityMonitor();
+  } catch (error) {
+    if (isPortalAuthenticationError(error)) {
+      await endPortalSession();
+    } else {
+      showLoadError(error);
+    }
+  } finally {
+    portalHeartbeatInFlight = false;
+  }
+}
+
+function handlePortalVisibility(): void {
+  if (document.visibilityState !== 'visible' || !currentSession) return;
+  if (Date.now() - lastPortalActivityAt >= PORTAL_IDLE_MS) {
+    void endPortalSession();
+    return;
+  }
+  void refreshPortalSession();
+}
+
+function startPortalActivityMonitor(): void {
+  stopPortalActivityMonitor();
+  portalEndingSession = false;
+  lastPortalActivityAt = Date.now();
+  lastPortalActivityRefreshAt = lastPortalActivityAt;
+  window.addEventListener('pointerdown', recordPortalActivity, { passive: true });
+  window.addEventListener('pointermove', recordPortalActivity, { passive: true });
+  window.addEventListener('keydown', recordPortalActivity);
+  window.addEventListener('touchstart', recordPortalActivity, { passive: true });
+  window.addEventListener('scroll', recordPortalActivity, { passive: true });
+  document.addEventListener('visibilitychange', handlePortalVisibility);
+  schedulePortalIdleLogout();
+  portalHeartbeatTimer = window.setInterval(() => {
+    if (!currentSession || portalEndingSession) return;
+    const now = Date.now();
+    if (now - lastPortalActivityAt >= PORTAL_IDLE_MS) {
+      void endPortalSession();
+      return;
+    }
+    if (lastPortalActivityAt > lastPortalActivityRefreshAt
+      && now - lastPortalActivityAt <= PORTAL_HEARTBEAT_MS * 2) {
+      void refreshPortalSession(lastPortalActivityAt);
+    }
+  }, PORTAL_HEARTBEAT_MS);
+}
+
+async function endPortalSession(): Promise<void> {
+  if (portalEndingSession) return;
+  portalEndingSession = true;
+  stopPortalActivityMonitor();
+  try {
+    await api('/api/admin/logout', { method: 'POST' });
+  } catch (error) {
+    console.error('Could not complete portal sign-out:', error);
+  }
+  contentCache = undefined;
+  branchCache = [];
+  currentSession = undefined;
+  hasUnsavedChanges = false;
+  window.location.replace('/');
 }
 
 async function loadBranches(): Promise<BranchRecord[]> {
@@ -328,8 +436,12 @@ function navigate(action: () => void): void {
 
 function showLogin(): void {
   if (!root) return;
+  if (currentSession) {
+    void endPortalSession();
+    return;
+  }
+  stopPortalActivityMonitor();
   clearPreviewListener();
-  currentSession = undefined;
   branchCache = [];
   const email = el('input', { name: 'email', type: 'email', required: '', autocomplete: 'username', value: ADMIN_EMAIL });
   const password = el('input', { name: 'password', type: 'password', required: '', autocomplete: 'current-password' });
@@ -474,18 +586,7 @@ function adminShell(
   });
 
   const logout = el('button', { class: 'wp-logout', type: 'button' }, 'Sign out');
-  logout.addEventListener('click', async () => {
-    try {
-      await api('/api/admin/logout', { method: 'POST' });
-    } catch (error) {
-      showLoadError(error);
-      return;
-    }
-    contentCache = undefined;
-    branchCache = [];
-    currentSession = undefined;
-    showLogin();
-  });
+  logout.addEventListener('click', () => { void endPortalSession(); });
 
   root.replaceChildren(
     el('header', { class: 'wp-topbar' },
@@ -518,6 +619,7 @@ function adminShell(
 async function showDashboard(month = localDateInputValue().slice(0, 7), branchId = 'all'): Promise<void> {
   try {
     currentSession = await api<PortalSession>('/api/admin/session');
+    startPortalActivityMonitor();
   } catch (error) {
     showLogin();
     if (!(error instanceof Error) || !error.message.toLowerCase().includes('log in')) showLoadError(error);
@@ -2377,6 +2479,16 @@ function showReviews(): Promise<void> {
       showLoadError(error);
     });
 }
+
+window.addEventListener('pageshow', (event) => {
+  if (!event.persisted) return;
+  portalEndingSession = false;
+  if (Date.now() - lastPortalActivityAt >= PORTAL_IDLE_MS) {
+    void endPortalSession();
+    return;
+  }
+  void refreshPortalSession(lastPortalActivityAt, true);
+});
 
 if (root) {
   void showDashboard();

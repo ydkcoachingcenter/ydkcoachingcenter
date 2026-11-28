@@ -28,6 +28,7 @@ The dashboard provides month- and branch-filtered student/teacher counts, collec
 Student and teacher records are returned only by authenticated, branch-scoped API routes and are not cached. Keep Firebase service-account credentials private and retain Firestore rules that deny direct client access. Since student data can identify minors and teacher records include private contact/salary details, collect optional personal information only when needed, limit portal access to trusted staff, and protect CSV exports.
 
 Set `JWT_SECRET` to a long, unique random value. Do not reuse the Firebase API key as the session secret. Keep the Firebase service-account JSON, Cloudinary API secret, and `.env` out of GitHub.
+Admin and branch-manager sessions expire after 30 minutes without portal activity. Signing out returns to the public site, and the admin page revalidates the session when restored from browser history.
 
 ## Build and deploy
 

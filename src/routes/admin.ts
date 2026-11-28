@@ -28,6 +28,7 @@ import { SITE_CONTENT_FIELDS } from '../site-content.js';
 import { readSiteContent, saveSiteContent } from '../content-store.js';
 
 const COOKIE = 'ydk_admin';
+const PORTAL_SESSION_IDLE_MS = 30 * 60 * 1000;
 const HEAD_BRANCH_ID = 'head-institute';
 const SUB_BRANCH_ID = 'sub-branch';
 export const adminRouter = Router();
@@ -35,6 +36,17 @@ export const adminRouter = Router();
 type PortalSession =
   | { role: 'admin'; email: string }
   | { role: 'branch_manager'; email: string; uid: string; branchId: string };
+
+function setPortalSessionCookie(res: Response, session: PortalSession): void {
+  const token = jwt.sign(session, config.jwtSecret, { expiresIn: '30m' });
+  res.cookie(COOKIE, token, {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: config.isProd,
+    maxAge: PORTAL_SESSION_IDLE_MS,
+    path: '/',
+  });
+}
 
 function readPortalSession(req: Request): PortalSession | undefined {
   try {
@@ -68,6 +80,7 @@ function requirePortalUser(req: Request, res: Response, next: NextFunction): voi
   }
   if (session.role === 'admin') {
     res.locals['portalSession'] = session;
+    setPortalSessionCookie(res, session);
     next();
     return;
   }
@@ -88,6 +101,7 @@ function requirePortalUser(req: Request, res: Response, next: NextFunction): voi
         return;
       }
       res.locals['portalSession'] = session;
+      setPortalSessionCookie(res, session);
       next();
     } catch (error) {
       console.error('Could not validate the branch-manager session:', error);
@@ -101,15 +115,13 @@ function getPortalSession(res: Response): PortalSession {
 }
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  try {
-    const payload = jwt.verify(req.cookies?.[COOKIE] ?? '', config.jwtSecret);
-    if (typeof payload === 'string' || payload['role'] !== 'admin' || payload['email'] !== config.adminEmail) {
-      throw new Error('Invalid admin session.');
-    }
-    next();
-  } catch {
+  const session = readPortalSession(req);
+  if (session?.role !== 'admin') {
     res.status(401).json({ success: false, message: 'Please log in.' });
+    return;
   }
+  setPortalSessionCookie(res, session);
+  next();
 }
 
 const loginLimiter = rateLimit({
@@ -163,9 +175,9 @@ adminRouter.post('/login', loginLimiter, async (req, res) => {
       res.status(401).json({ success: false, message: 'Invalid email or password.' });
       return;
     }
-    let tokenPayload: Record<string, string>;
+    let session: PortalSession;
     if (signedInEmail === config.adminEmail.toLowerCase()) {
-      tokenPayload = { role: 'admin', email: config.adminEmail };
+      session = { role: 'admin', email: config.adminEmail };
     } else {
       const uid = result.localId;
       if (!uid) {
@@ -187,16 +199,15 @@ adminRouter.post('/login', loginLimiter, async (req, res) => {
         res.status(403).json({ success: false, message: 'This branch is inactive. Contact the institute administrator.' });
         return;
       }
-      tokenPayload = {
+      session = {
         role: 'branch_manager',
         email: data['email'],
         uid,
         branchId: data['branchId'],
       };
     }
-    const token = jwt.sign(tokenPayload, config.jwtSecret, { expiresIn: '8h' });
-    res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: config.isProd, maxAge: 8 * 3600 * 1000 });
-    res.json({ success: true, role: tokenPayload['role'] });
+    setPortalSessionCookie(res, session);
+    res.json({ success: true, role: session.role });
   } catch {
     console.error('Firebase admin sign-in request failed.');
     res.status(503).json({ success: false, message: 'Could not reach Firebase Authentication. Try again later.' });
@@ -240,7 +251,10 @@ adminRouter.post('/forgot-password', resetLimiter, async (req, res) => {
   }
 });
 
-adminRouter.post('/logout', (_req, res) => { res.clearCookie(COOKIE); res.json({ success: true }); });
+adminRouter.post('/logout', preventAdminDataCaching, (_req, res) => {
+  res.clearCookie(COOKIE, { path: '/' });
+  res.json({ success: true });
+});
 adminRouter.get('/session', preventAdminDataCaching, requirePortalUser, (_req, res) => {
   const session = getPortalSession(res);
   res.json({ success: true, ...session });
