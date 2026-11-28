@@ -2,7 +2,7 @@ type Status = 'new' | 'contacted' | 'joined' | 'closed';
 const STATUSES: Status[] = ['new', 'contacted', 'joined', 'closed'];
 interface Row {
   id: string; studentName: string; parentName: string; phone: string; email: string;
-  classLevel: string; board?: string; stream: string; subjects: string; message: string; status: Status; createdAt: string;
+  classLevel: string; board?: string; courseType?: string; stream: string; subjects: string; message: string; status: Status; createdAt: string;
 }
 class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
 
@@ -50,7 +50,7 @@ function rowEl(r: Row): HTMLTableRowElement {
   return el('tr', {},
     el('td', {}, fmtDate(r.createdAt)), el('td', {}, r.studentName), el('td', {}, r.parentName),
     el('td', {}, el('a', { href: `tel:${r.phone}` }, r.phone), el('br'), el('small', {}, r.email)),
-    el('td', {}, `${r.classLevel} ${r.board ? `· ${r.board}` : ''} ${r.stream}`.trim()), el('td', {}, r.subjects), el('td', {}, r.message),
+    el('td', {}, `${r.classLevel} ${r.board ? `· ${r.board}` : ''} ${r.stream}`.trim()), el('td', {}, r.courseType ?? ''), el('td', {}, r.subjects), el('td', {}, r.message),
     el('td', {}, el('div', { class: 'st' }, sel, save, note)));
 }
 
@@ -58,7 +58,7 @@ async function showDashboard(): Promise<void> {
   const { items } = await api<{ items: Row[] }>('/api/admin/inquiries');
   const logout = el('a', { href: '#' }, 'Log out');
   logout.addEventListener('click', async (e) => { e.preventDefault(); await api('/api/admin/logout', { method: 'POST' }); showLogin(); });
-  const head = el('tr', {}, ...['Date', 'Student', 'Parent', 'Contact', 'Class / Board / Stream', 'Subjects', 'Message', 'Status'].map((h) => el('th', {}, h)));
+  const head = el('tr', {}, ...['Date', 'Student', 'Parent', 'Contact', 'Class / Board / Stream', 'Course type', 'Subjects', 'Message', 'Status'].map((h) => el('th', {}, h)));
   root.replaceChildren(
     el('div', { class: 'top' }, el('b', {}, `YDK Coaching – Enquiries (${items.length})`), logout),
     el('div', { class: 'wrap' }, el('table', {}, head, ...items.map(rowEl))));

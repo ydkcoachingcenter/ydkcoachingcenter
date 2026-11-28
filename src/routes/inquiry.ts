@@ -3,7 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { getDb } from '../firebase.js';
 import { config } from '../config.js';
-import { BOARDS, CLASSES, STREAMS, type InquiryInput } from '../types.js';
+import { BOARDS, CLASSES, COURSE_TYPES, STREAMS, type InquiryInput } from '../types.js';
 
 const text = (max: number) =>
   z.string().trim().max(max).default('').transform((s) => s.replace(/<[^>]*>/g, ''));
@@ -16,6 +16,7 @@ const schema = z.object({
   email: z.union([z.literal(''), z.string().trim().email('Enter a valid email.').max(120)]).default(''),
   classLevel: z.enum(CLASSES, { errorMap: () => ({ message: 'Select a class.' }) }),
   board: z.enum(BOARDS).default(''),
+  courseType: z.enum(COURSE_TYPES).default(''),
   stream: z.enum(STREAMS).default(''),
   subjects: text(150),
   message: text(600),

@@ -25,6 +25,22 @@ menuButton.addEventListener('click', () => {
 });
 $$('#menu a').forEach((a) => a.addEventListener('click', closeMenu));
 
+const prefetchedPages = new Set<string>();
+const prefetchPage = (anchor: HTMLAnchorElement): void => {
+  const url = new URL(anchor.href);
+  const pages = ['/', '/about', '/programs', '/crash-courses', '/contact'];
+  if (url.origin !== location.origin || !pages.includes(url.pathname) || url.pathname === location.pathname || prefetchedPages.has(url.pathname)) return;
+  prefetchedPages.add(url.pathname);
+  const hint = document.createElement('link');
+  hint.rel = 'prefetch';
+  hint.href = url.pathname;
+  document.head.append(hint);
+};
+$$<HTMLAnchorElement>('a[href]').forEach((anchor) => {
+  anchor.addEventListener('pointerenter', () => prefetchPage(anchor), { once: true });
+  anchor.addEventListener('focus', () => prefetchPage(anchor), { once: true });
+});
+
 // Stream tabs
 const tabs = $$<HTMLButtonElement>('.tabs button');
 if (tabs.length) {
@@ -51,6 +67,12 @@ const form = document.querySelector<HTMLFormElement>('#inquiryForm');
 if (form) {
   const msg = $<HTMLElement>('#formMsg');
   const setMsg = (text: string, cls: '' | 'ok' | 'bad'): void => { msg.className = cls; msg.textContent = text; };
+  const courseType = form.elements.namedItem('courseType');
+  const courseQuery = new URLSearchParams(location.search).get('course');
+  const courseValues: Record<string, string> = { regular: 'Regular classes', crash: 'Crash Course', winter: 'Winter Crash Course' };
+  if (courseType instanceof HTMLSelectElement && courseQuery && courseValues[courseQuery]) {
+    courseType.value = courseValues[courseQuery];
+  }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
