@@ -40,8 +40,8 @@ inquiryRouter.post('/', limiter, async (req, res) => {
   if (website) { res.json({ success: true }); return; } // bots: pretend success
 
   try {
-    const doc: InquiryInput & { status: 'new'; createdAt: string } = {
-      ...data, status: 'new', createdAt: new Date().toISOString(),
+    const doc: InquiryInput & { branchId: string; status: 'new'; createdAt: string } = {
+      ...data, branchId: 'head-institute', status: 'new', createdAt: new Date().toISOString(),
     };
     await getDb().collection(config.collection).add(doc);
     res.json({ success: true, message: 'Saved' });

@@ -18,12 +18,19 @@ interface ContentResponse extends ApiError {
 
 interface Inquiry {
   id: string;
-  name: string;
+  branchId: string;
+  studentName: string;
+  parentName: string;
   email: string;
   phone: string;
-  course: string;
+  classLevel: string;
+  board: string;
+  courseType: string;
+  stream: string;
+  subjects: string;
   message: string;
-  status: string;
+  status: 'new' | 'contacted' | 'joined' | 'closed';
+  studentId?: string;
   createdAt: string;
 }
 
@@ -187,6 +194,22 @@ interface BranchRecord {
   updatedAt: string;
 }
 
+interface PortalSession extends ApiError {
+  role: 'admin' | 'branch_manager';
+  email: string;
+  branchId?: string;
+}
+
+interface BranchStaffAccount {
+  id: string;
+  email: string;
+  role: 'branch_manager';
+  branchId: string;
+  status: 'active' | 'inactive';
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface SitePage {
   id: string;
   title: string;
@@ -195,7 +218,7 @@ interface SitePage {
   description: string;
 }
 
-type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'branches' | 'students' | 'teachers' | 'inquiries' | 'reviews';
+type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'branches' | 'staff' | 'students' | 'teachers' | 'inquiries' | 'reviews';
 
 const root = document.querySelector<HTMLElement>('#app');
 const ADMIN_EMAIL = 'ydkcoachingcenter@gmail.com';
@@ -240,6 +263,7 @@ const SITE_PAGES: SitePage[] = [
 
 let contentCache: ContentResponse | undefined;
 let branchCache: BranchRecord[] = [];
+let currentSession: PortalSession | undefined;
 let hasUnsavedChanges = false;
 let activePreviewHandler: ((event: MessageEvent<unknown>) => void) | undefined;
 
@@ -305,6 +329,8 @@ function navigate(action: () => void): void {
 function showLogin(): void {
   if (!root) return;
   clearPreviewListener();
+  currentSession = undefined;
+  branchCache = [];
   const email = el('input', { name: 'email', type: 'email', required: '', autocomplete: 'username', value: ADMIN_EMAIL });
   const password = el('input', { name: 'password', type: 'password', required: '', autocomplete: 'current-password' });
   const error = el('p', { class: 'form-error', role: 'alert', 'aria-live': 'polite' });
@@ -408,6 +434,7 @@ function adminShell(
     { id: 'media', label: 'Media' },
     { id: 'settings', label: 'Shared content' },
     { id: 'branches', label: 'Branches' },
+    { id: 'staff', label: 'Staff accounts' },
     { id: 'students', label: 'Students' },
     { id: 'teachers', label: 'Teachers' },
     { id: 'inquiries', label: 'Enquiries' },
@@ -415,7 +442,10 @@ function adminShell(
   ];
 
   const nav = el('nav', { class: 'wp-sidebar', 'aria-label': 'Admin navigation' });
-  navItems.forEach(({ id, label }) => {
+  const visibleNavItems = currentSession?.role === 'branch_manager'
+    ? navItems.filter(({ id }) => ['dashboard', 'students', 'teachers', 'inquiries'].includes(id))
+    : navItems;
+  visibleNavItems.forEach(({ id, label }) => {
     const item = el(
       'button',
       {
@@ -432,6 +462,7 @@ function adminShell(
         media: () => { void showMedia(); },
         settings: () => { void showSharedContent(); },
         branches: () => { void showBranches(); },
+        staff: () => { void showStaff(); },
         students: () => { void showStudents(); },
         teachers: () => { void showTeachers(); },
         inquiries: () => { void showInquiries(); },
@@ -452,6 +483,7 @@ function adminShell(
     }
     contentCache = undefined;
     branchCache = [];
+    currentSession = undefined;
     showLogin();
   });
 
@@ -463,7 +495,7 @@ function adminShell(
       ),
       el('div', { class: 'wp-topbar-actions' },
         el('a', { class: 'wp-view-site', href: '/', target: '_blank', rel: 'noreferrer' }, 'View site'),
-        el('span', { class: 'wp-user' }, ADMIN_EMAIL),
+        el('span', { class: 'wp-user' }, currentSession?.email ?? ADMIN_EMAIL),
         logout,
       ),
     ),
@@ -485,7 +517,7 @@ function adminShell(
 
 async function showDashboard(month = localDateInputValue().slice(0, 7), branchId = 'all'): Promise<void> {
   try {
-    await api('/api/admin/session');
+    currentSession = await api<PortalSession>('/api/admin/session');
   } catch (error) {
     showLogin();
     if (!(error instanceof Error) || !error.message.toLowerCase().includes('log in')) showLoadError(error);
@@ -507,7 +539,7 @@ async function showDashboard(month = localDateInputValue().slice(0, 7), branchId
   const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
   const monthFilter = el('input', { type: 'month', value: summary.month, 'aria-label': 'Filter dashboard by month' });
   const branchFilter = el('select', { 'aria-label': 'Filter dashboard by branch' },
-    el('option', { value: 'all' }, 'All branches'),
+    ...(currentSession?.role === 'admin' ? [el('option', { value: 'all' }, 'All branches')] : []),
     ...summary.branches.map((branch) => el('option', { value: branch.id }, branch.name)),
   );
   branchFilter.value = summary.branchId;
@@ -708,6 +740,110 @@ function showBranchForm(branch?: BranchRecord): void {
     'Branch information is available only in the authenticated admin portal.',
     el('section', { class: 'wp-student-form-card' }, form),
   );
+}
+
+async function showStaff(notice?: string): Promise<void> {
+  try {
+    const [response, branches] = await Promise.all([
+      api<ListResponse<BranchStaffAccount>>('/api/admin/staff'),
+      loadBranches(),
+    ]);
+    branchCache = branches;
+    const addButton = el('button', { class: 'wp-button is-primary', type: 'button' }, 'Add branch manager');
+    addButton.addEventListener('click', () => navigate(() => { void showStaffForm(branches); }));
+    const rows = response.items.map((account) => {
+      const edit = el('button', { class: 'wp-table-action', type: 'button' }, 'Manage');
+      edit.addEventListener('click', () => navigate(() => { void showStaffForm(branches, account); }));
+      return el('tr', {},
+        el('td', {}, account.email),
+        el('td', {}, branchName(account.branchId)),
+        el('td', {}, el('span', { class: `wp-student-status is-${account.status}` }, account.status)),
+        el('td', { class: 'wp-student-actions' }, edit),
+      );
+    });
+    const content = el('section', { class: 'wp-students-page' },
+      ...(notice ? [el('p', { class: 'wp-notice is-success', role: 'status' }, notice)] : []),
+      el('div', { class: 'wp-list-intro' },
+        el('div', {},
+          el('h2', {}, 'Branch manager accounts'),
+          el('p', {}, 'Each manager can access only their assigned branch. Deactivate accounts to revoke access.'),
+        ),
+        addButton,
+      ),
+      el('div', { class: 'wp-table-wrap' },
+        el('table', { class: 'wp-table wp-student-table' },
+          el('thead', {}, el('tr', {}, ...['Email', 'Branch', 'Status', 'Actions'].map((label) => el('th', {}, label)))),
+          el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '4' }, 'No branch managers have been added.'))])),
+        ),
+      ),
+    );
+    adminShell('staff', 'Staff access', 'Create and manage branch-scoped manager accounts.', content);
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes('log in')) {
+      showLogin();
+      return;
+    }
+    adminShell('staff', 'Staff access', 'Create and manage branch-scoped manager accounts.', el('div', { class: 'wp-empty-state' }, 'Could not load branch staff.'));
+    showLoadError(error);
+  }
+}
+
+async function showStaffForm(branches: BranchRecord[], account?: BranchStaffAccount): Promise<void> {
+  const activeBranches = branches.filter((branch) => branch.status === 'active' || branch.id === account?.branchId);
+  const email = el('input', { name: 'email', type: 'email', required: '', maxlength: '254', autocomplete: 'email' });
+  email.value = account?.email ?? '';
+  if (account) email.readOnly = true;
+  const branch = el('select', { name: 'branchId', required: '' });
+  activeBranches.forEach((item) => {
+    const option = el('option', { value: item.id }, `${item.name}${item.status === 'inactive' ? ' (inactive)' : ''}`);
+    option.selected = item.id === account?.branchId;
+    branch.append(option);
+  });
+  const status = el('select', { name: 'status', required: '' },
+    el('option', { value: 'active' }, 'Active'),
+    el('option', { value: 'inactive' }, 'Inactive'),
+  );
+  status.value = account?.status ?? 'active';
+  const feedback = el('p', { class: 'wp-student-feedback', role: 'alert', 'aria-live': 'polite' });
+  const save = el('button', { class: 'wp-button is-primary', type: 'submit' }, account ? 'Save access' : 'Create manager');
+  const cancel = el('button', { class: 'wp-button', type: 'button' }, 'Cancel');
+  const field = (label: string, input: HTMLElement): HTMLElement =>
+    el('label', { class: 'wp-student-field' }, label, input);
+  const form = el('form', { class: 'wp-student-form' },
+    el('section', { class: 'wp-student-form-section' },
+      el('h2', {}, account ? 'Manager access' : 'Invite a branch manager'),
+      el('div', { class: 'wp-student-fields-grid' },
+        field('Manager email', email),
+        field('Assigned branch', branch),
+        ...(account ? [field('Account status', status)] : []),
+      ),
+      el('p', { class: 'wp-field-help' }, account
+        ? 'Managers can work only within the assigned active branch. Their email address is immutable; create a new account to change it.'
+        : 'A password setup email will be sent. Managers can access only their assigned branch and cannot manage staff or branch settings.'),
+    ),
+    el('div', { class: 'wp-student-form-actions' }, feedback, cancel, save),
+  );
+  cancel.addEventListener('click', () => navigate(() => { void showStaff(); }));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    feedback.textContent = '';
+    save.disabled = true;
+    try {
+      await api(`/api/admin/staff${account ? `/${encodeURIComponent(account.id)}` : ''}`, {
+        method: account ? 'PUT' : 'POST',
+        body: JSON.stringify({
+          email: email.value,
+          branchId: branch.value,
+          ...(account ? { status: status.value } : {}),
+        }),
+      });
+      await showStaff(account ? 'Manager access updated.' : 'Manager account created; password setup email sent.');
+    } catch (error) {
+      feedback.textContent = error instanceof Error ? error.message : 'Could not save this manager account.';
+      save.disabled = false;
+    }
+  });
+  adminShell('staff', account ? 'Manage branch manager' : 'Add branch manager', 'Account access is limited to one assigned branch.', el('section', { class: 'wp-student-form-card' }, form));
 }
 
 function dashboardStat(label: string, value: string, detail: string, variant = ''): HTMLElement {
@@ -1109,7 +1245,7 @@ function exportStudents(records: StudentRecord[]): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function showStudentForm(student?: StudentRecord): void {
+function showStudentForm(student?: StudentRecord, inquiry?: Inquiry): void {
   const defaults = {
     branchId: branchCache.find((branch) => branch.status === 'active')?.id ?? 'head-institute',
     studentName: '',
@@ -1125,7 +1261,16 @@ function showStudentForm(student?: StudentRecord): void {
     address: '',
     monthlyFee: '',
   };
-  const values = student ?? defaults;
+  const values = student ?? (inquiry ? {
+    ...defaults,
+    branchId: inquiry.branchId,
+    studentName: inquiry.studentName,
+    guardianName: inquiry.parentName,
+    guardianPhone: inquiry.phone,
+    classLevel: inquiry.classLevel,
+    board: inquiry.board,
+    courseType: inquiry.courseType,
+  } : defaults);
   const form = el('form', { class: 'wp-student-form' });
   const textField = (
     name: string,
@@ -1179,7 +1324,7 @@ function showStudentForm(student?: StudentRecord): void {
   const address = el('textarea', { name: 'address', rows: '3', maxlength: '500', placeholder: 'Optional; store only if needed.' });
   address.value = values.address;
   const feedback = el('p', { class: 'wp-student-feedback', role: 'alert', 'aria-live': 'polite' });
-  const saveButton = el('button', { class: 'wp-button is-primary', type: 'submit' }, student ? 'Save student' : 'Add student');
+  const saveButton = el('button', { class: 'wp-button is-primary', type: 'submit' }, student ? 'Save student' : inquiry ? 'Enroll student' : 'Add student');
   const cancel = el('button', { class: 'wp-button', type: 'button' }, 'Cancel');
 
   form.append(
@@ -1215,7 +1360,10 @@ function showStudentForm(student?: StudentRecord): void {
     el('div', { class: 'wp-student-form-actions' }, feedback, cancel, saveButton),
   );
   form.addEventListener('input', () => { hasUnsavedChanges = true; });
-  cancel.addEventListener('click', () => navigate(() => { void showStudents(); }));
+  cancel.addEventListener('click', () => navigate(() => {
+    if (inquiry) void showInquiries();
+    else void showStudents();
+  }));
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     feedback.textContent = '';
@@ -1237,12 +1385,15 @@ function showStudentForm(student?: StudentRecord): void {
       monthlyFee: Number(formData.get('monthlyFee')),
     };
     try {
-      await api(`/api/admin/students${student ? `/${encodeURIComponent(student.id)}` : ''}`, {
+      const path = inquiry
+        ? `/api/admin/inquiries/${encodeURIComponent(inquiry.id)}/convert`
+        : `/api/admin/students${student ? `/${encodeURIComponent(student.id)}` : ''}`;
+      await api(path, {
         method: student ? 'PUT' : 'POST',
         body: JSON.stringify(body),
       });
       hasUnsavedChanges = false;
-      await showStudents(student ? 'Student record updated.' : 'Student record added.');
+      await showStudents(student ? 'Student record updated.' : inquiry ? 'Enquiry enrolled as a student.' : 'Student record added.');
     } catch (error) {
       feedback.textContent = error instanceof Error ? error.message : 'Could not save this student record.';
     } finally {
@@ -2069,46 +2220,94 @@ function time(value: string): string {
 }
 
 function showInquiries(): Promise<void> {
-  return api<ListResponse<Inquiry>>('/api/admin/inquiries')
-    .then(({ items }) => {
+  return Promise.all([
+    api<ListResponse<Inquiry>>('/api/admin/inquiries'),
+    loadBranches(),
+  ])
+    .then(([{ items }, branches]) => {
+      branchCache = branches;
       const rows = items.map((item) => {
-        const status = el('select', { 'aria-label': `Status for ${item.name}` },
-          ...['new', 'contacted', 'closed'].map((value) => {
+        const status: HTMLElement = item.status === 'joined'
+          ? el('span', {}, 'joined')
+          : el('select', { 'aria-label': `Status for ${item.studentName}` },
+            ...['new', 'contacted', 'closed'].map((value) => {
             const option = el('option', { value }, value);
             option.selected = item.status === value;
             return option;
-          }),
-        );
-        status.addEventListener('change', async () => {
-          status.disabled = true;
-          try {
-            await api(`/api/admin/inquiries/${encodeURIComponent(item.id)}`, {
-              method: 'PATCH',
-              body: JSON.stringify({ status: status.value }),
-            });
-          } catch (error) {
-            status.value = item.status;
-            showLoadError(error);
-          } finally {
-            status.disabled = false;
-          }
-        });
+            }),
+          );
+        if (status instanceof HTMLSelectElement) {
+          status.addEventListener('change', async () => {
+            const previousStatus = item.status;
+            status.disabled = true;
+            try {
+              await api(`/api/admin/inquiries/${encodeURIComponent(item.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status: status.value }),
+              });
+              if (status.value === 'new' || status.value === 'contacted' || status.value === 'closed') {
+                item.status = status.value;
+              }
+            } catch (error) {
+              status.value = previousStatus;
+              showLoadError(error);
+            } finally {
+              status.disabled = false;
+            }
+          });
+        }
+        const branchControl = currentSession?.role === 'admin'
+          ? el('select', { 'aria-label': `Branch for ${item.studentName}` },
+            ...branches.map((branch) => {
+              const option = el('option', { value: branch.id }, branch.name);
+              option.selected = branch.id === item.branchId;
+              return option;
+            }),
+          )
+          : el('span', {}, branchName(item.branchId));
+        if (branchControl instanceof HTMLSelectElement) {
+          branchControl.disabled = item.status === 'joined';
+          branchControl.addEventListener('change', async () => {
+            branchControl.disabled = true;
+            try {
+              await api(`/api/admin/inquiries/${encodeURIComponent(item.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status: item.status, branchId: branchControl.value }),
+              });
+              item.branchId = branchControl.value;
+            } catch (error) {
+              branchControl.value = item.branchId;
+              showLoadError(error);
+            } finally {
+              branchControl.disabled = item.status === 'joined';
+            }
+          });
+        }
+        const admissionAction = item.studentId
+          ? el('span', {}, 'Enrolled')
+          : el('button', { class: 'wp-button is-primary', type: 'button' }, 'Enroll');
+        if (admissionAction instanceof HTMLButtonElement) {
+          admissionAction.addEventListener('click', () => navigate(() => showStudentForm(undefined, item)));
+        }
+        const courseSummary = [item.classLevel, item.board, item.courseType].filter(Boolean).join(' · ');
         return el('tr', {},
-          el('td', {}, item.name),
+          el('td', {}, item.studentName, el('br'), item.parentName),
           el('td', {}, item.email),
           el('td', {}, item.phone || '—'),
-          el('td', {}, item.course || '—'),
+          el('td', {}, courseSummary || '—'),
           el('td', { class: 'message-cell' }, item.message),
           el('td', {}, time(item.createdAt)),
+          el('td', {}, branchControl),
           el('td', {}, status),
+          el('td', {}, admissionAction),
         );
       });
       const table = el('div', { class: 'wp-table-wrap' },
         el('table', { class: 'wp-table' },
           el('thead', {}, el('tr', {},
-            ...['Name', 'Email', 'Phone', 'Course', 'Message', 'Received', 'Status'].map((label) => el('th', {}, label)),
+            ...['Student / guardian', 'Email', 'Phone', 'Class / board / course', 'Message', 'Received', 'Branch', 'Status', 'Admission'].map((label) => el('th', {}, label)),
           )),
-          el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '7' }, 'No enquiries yet.'))])),
+          el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '9' }, 'No enquiries yet.'))])),
         ),
       );
       adminShell('inquiries', 'Enquiries', 'Review and manage contact form submissions.', table);

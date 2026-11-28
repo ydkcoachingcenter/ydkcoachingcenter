@@ -3,11 +3,12 @@ import { rateLimit } from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import { getDb } from '../firebase.js';
+import { getDb, getFirebaseAuth } from '../firebase.js';
 import { config } from '../config.js';
 import {
   type BranchRecord,
   type BranchRecordInput,
+  type BranchStaffAccount,
   CLASSES,
   FEE_PAYMENT_METHODS,
   REVIEW_STATUSES,
@@ -30,6 +31,74 @@ const COOKIE = 'ydk_admin';
 const HEAD_BRANCH_ID = 'head-institute';
 const SUB_BRANCH_ID = 'sub-branch';
 export const adminRouter = Router();
+
+type PortalSession =
+  | { role: 'admin'; email: string }
+  | { role: 'branch_manager'; email: string; uid: string; branchId: string };
+
+function readPortalSession(req: Request): PortalSession | undefined {
+  try {
+    const payload = jwt.verify(req.cookies?.[COOKIE] ?? '', config.jwtSecret);
+    if (typeof payload === 'string') return undefined;
+    if (payload['role'] === 'admin' && payload['email'] === config.adminEmail) {
+      return { role: 'admin', email: config.adminEmail };
+    }
+    if (payload['role'] === 'branch_manager'
+      && typeof payload['email'] === 'string'
+      && typeof payload['uid'] === 'string'
+      && typeof payload['branchId'] === 'string') {
+      return {
+        role: 'branch_manager',
+        email: payload['email'],
+        uid: payload['uid'],
+        branchId: payload['branchId'],
+      };
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function requirePortalUser(req: Request, res: Response, next: NextFunction): void {
+  const session = readPortalSession(req);
+  if (!session) {
+    res.status(401).json({ success: false, message: 'Please log in.' });
+    return;
+  }
+  if (session.role === 'admin') {
+    res.locals['portalSession'] = session;
+    next();
+    return;
+  }
+  void (async () => {
+    try {
+      const account = await getDb().collection(config.staffAccountCollection).doc(session.uid).get();
+      const data = account.data();
+      if (!account.exists || data?.['status'] !== 'active'
+        || data['role'] !== 'branch_manager'
+        || data['branchId'] !== session.branchId
+        || data['email'] !== session.email) {
+        res.status(401).json({ success: false, message: 'This staff account is inactive or has changed. Please sign in again.' });
+        return;
+      }
+      const branch = await getDb().collection(config.branchCollection).doc(session.branchId).get();
+      if (!branch.exists || branch.data()?.['status'] !== 'active') {
+        res.status(403).json({ success: false, message: 'This branch is inactive. Contact the institute administrator.' });
+        return;
+      }
+      res.locals['portalSession'] = session;
+      next();
+    } catch (error) {
+      console.error('Could not validate the branch-manager session:', error);
+      res.status(503).json({ success: false, message: 'Could not verify staff access. Try again.' });
+    }
+  })();
+}
+
+function getPortalSession(res: Response): PortalSession {
+  return res.locals['portalSession'] as PortalSession;
+}
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   try {
@@ -65,23 +134,19 @@ function isInvalidCredentialCode(code: string): boolean {
 async function firebaseAuthRequest(
   action: 'signInWithPassword' | 'sendOobCode',
   body: Record<string, string | boolean>,
-): Promise<{ ok: boolean; email?: string; errorCode: string }> {
+): Promise<{ ok: boolean; email?: string; localId?: string; errorCode: string }> {
   const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:${action}?key=${encodeURIComponent(config.firebaseApiKey)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const result = await response.json() as { email?: string; error?: { message?: string } };
-  return { ok: response.ok, email: result.email, errorCode: result.error?.message ?? '' };
+  const result = await response.json() as { email?: string; localId?: string; error?: { message?: string } };
+  return { ok: response.ok, email: result.email, localId: result.localId, errorCode: result.error?.message ?? '' };
 }
 
 adminRouter.post('/login', loginLimiter, async (req, res) => {
   const parsed = credentialsSchema.safeParse(req.body);
   if (!parsed.success) { res.status(422).json({ success: false, message: 'Enter the admin email and password.' }); return; }
-  if (parsed.data.email.toLowerCase() !== config.adminEmail.toLowerCase()) {
-    res.status(401).json({ success: false, message: 'Invalid email or password.' });
-    return;
-  }
   try {
     const result = await firebaseAuthRequest('signInWithPassword', { ...parsed.data, returnSecureToken: true });
     if (!result.ok) {
@@ -93,13 +158,45 @@ adminRouter.post('/login', loginLimiter, async (req, res) => {
       res.status(503).json({ success: false, message: 'Firebase Authentication is unavailable. Check its Email/Password provider and API-key configuration.' });
       return;
     }
-    if (result.email?.toLowerCase() !== config.adminEmail.toLowerCase()) {
+    const signedInEmail = result.email?.toLowerCase();
+    if (!signedInEmail || signedInEmail !== parsed.data.email.toLowerCase()) {
       res.status(401).json({ success: false, message: 'Invalid email or password.' });
       return;
     }
-    const token = jwt.sign({ role: 'admin', email: config.adminEmail }, config.jwtSecret, { expiresIn: '8h' });
+    let tokenPayload: Record<string, string>;
+    if (signedInEmail === config.adminEmail.toLowerCase()) {
+      tokenPayload = { role: 'admin', email: config.adminEmail };
+    } else {
+      const uid = result.localId;
+      if (!uid) {
+        res.status(401).json({ success: false, message: 'Invalid email or password.' });
+        return;
+      }
+      const account = await getDb().collection(config.staffAccountCollection).doc(uid).get();
+      const data = account.data();
+      if (!account.exists || data?.['role'] !== 'branch_manager'
+        || data['status'] !== 'active'
+        || typeof data['branchId'] !== 'string'
+        || typeof data['email'] !== 'string'
+        || data['email'].toLowerCase() !== signedInEmail) {
+        res.status(401).json({ success: false, message: 'Invalid email or password.' });
+        return;
+      }
+      const branch = await getDb().collection(config.branchCollection).doc(data['branchId']).get();
+      if (!branch.exists || branch.data()?.['status'] !== 'active') {
+        res.status(403).json({ success: false, message: 'This branch is inactive. Contact the institute administrator.' });
+        return;
+      }
+      tokenPayload = {
+        role: 'branch_manager',
+        email: data['email'],
+        uid,
+        branchId: data['branchId'],
+      };
+    }
+    const token = jwt.sign(tokenPayload, config.jwtSecret, { expiresIn: '8h' });
     res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: config.isProd, maxAge: 8 * 3600 * 1000 });
-    res.json({ success: true });
+    res.json({ success: true, role: tokenPayload['role'] });
   } catch {
     console.error('Firebase admin sign-in request failed.');
     res.status(503).json({ success: false, message: 'Could not reach Firebase Authentication. Try again later.' });
@@ -113,12 +210,20 @@ adminRouter.post('/forgot-password', resetLimiter, async (req, res) => {
     res.status(422).json({ success: false, message: 'Enter a valid email address.' });
     return;
   }
-  const genericMessage = 'If this email belongs to the admin account, a password reset email has been sent.';
-  if (parsedEmail.data !== config.adminEmail.toLowerCase()) {
-    res.json({ success: true, message: genericMessage });
-    return;
-  }
+  const genericMessage = 'If this email belongs to an active institute account, a password reset email has been sent.';
   try {
+    let knownAccount = parsedEmail.data === config.adminEmail.toLowerCase();
+    if (!knownAccount) {
+      const account = await getDb().collection(config.staffAccountCollection)
+        .where('email', '==', parsedEmail.data)
+        .limit(1)
+        .get();
+      knownAccount = account.docs.some((document) => document.data()['status'] === 'active');
+    }
+    if (!knownAccount) {
+      res.json({ success: true, message: genericMessage });
+      return;
+    }
     const result = await firebaseAuthRequest('sendOobCode', {
       requestType: 'PASSWORD_RESET',
       email: parsedEmail.data,
@@ -136,7 +241,10 @@ adminRouter.post('/forgot-password', resetLimiter, async (req, res) => {
 });
 
 adminRouter.post('/logout', (_req, res) => { res.clearCookie(COOKIE); res.json({ success: true }); });
-adminRouter.get('/session', requireAdmin, (_req, res) => { res.json({ success: true }); });
+adminRouter.get('/session', preventAdminDataCaching, requirePortalUser, (_req, res) => {
+  const session = getPortalSession(res);
+  res.json({ success: true, ...session });
+});
 
 const dateOnlySchema = z.string().refine((value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -216,12 +324,14 @@ function preventAdminDataCaching(_req: Request, res: Response, next: NextFunctio
   next();
 }
 
-adminRouter.get('/branches', preventAdminDataCaching, requireAdmin, async (_req, res) => {
+adminRouter.get('/branches', preventAdminDataCaching, requirePortalUser, async (_req, res) => {
   try {
     await ensureDefaultBranches();
     const snapshot = await getDb().collection(config.branchCollection).get();
+    const session = getPortalSession(res);
     const items = snapshot.docs
       .map((document) => ({ id: document.id, ...document.data() }) as BranchRecord)
+      .filter((branch) => session.role === 'admin' || branch.id === session.branchId)
       .sort((left, right) => left.type.localeCompare(right.type) || left.name.localeCompare(right.name));
     res.json({ success: true, items });
   } catch (error) {
@@ -287,18 +397,155 @@ adminRouter.put('/branches/:id', preventAdminDataCaching, requireAdmin, async (r
   }
 });
 
-adminRouter.get('/students', preventAdminDataCaching, requireAdmin, async (_req, res) => {
+const branchStaffSchema = z.object({
+  email: z.string().trim().email().max(254),
+  branchId: recordIdSchema,
+  status: z.enum(['active', 'inactive']),
+}).strict();
+
+adminRouter.get('/staff', preventAdminDataCaching, requireAdmin, async (_req, res) => {
   try {
-    const snapshot = await getDb().collection(config.studentCollection).orderBy('createdAt', 'desc').limit(1001).get();
-    const truncated = snapshot.docs.length > 1000;
-    const items = snapshot.docs.slice(0, 1000).map((document) => {
+    const snapshot = await getDb().collection(config.staffAccountCollection).get();
+    const items = snapshot.docs
+      .map((document) => ({ id: document.id, ...document.data() }) as BranchStaffAccount)
+      .sort((left, right) => left.email.localeCompare(right.email));
+    res.json({ success: true, items });
+  } catch (error) {
+    console.error('Could not load branch staff accounts:', error);
+    res.status(500).json({ success: false, message: 'Could not load branch staff accounts.' });
+  }
+});
+
+adminRouter.post('/staff', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const parsed = branchStaffSchema.safeParse({ ...req.body, status: 'active' });
+  if (!parsed.success) {
+    res.status(422).json({ success: false, message: 'Enter a valid manager email and select an active branch.' });
+    return;
+  }
+  try {
+    await ensureDefaultBranches();
+    if (!(await isActiveBranch(parsed.data.branchId))) {
+      res.status(422).json({ success: false, message: 'Select an active branch for this manager.' });
+      return;
+    }
+    const email = parsed.data.email.toLowerCase();
+    if (email === config.adminEmail.toLowerCase()) {
+      res.status(409).json({ success: false, message: 'The global admin account cannot be assigned as a branch manager.' });
+      return;
+    }
+    const auth = getFirebaseAuth();
+    let user: Awaited<ReturnType<typeof auth.createUser>>;
+    try {
+      user = await auth.createUser({ email, emailVerified: false, disabled: false });
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error
+        && typeof error.code === 'string'
+        ? error.code
+        : '';
+      if (code === 'auth/email-already-exists') {
+        res.status(409).json({ success: false, message: 'A Firebase account already uses this email.' });
+        return;
+      }
+      throw error;
+    }
+    const now = new Date().toISOString();
+    const record: Omit<BranchStaffAccount, 'id'> = {
+      email,
+      role: 'branch_manager',
+      branchId: parsed.data.branchId,
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const reference = getDb().collection(config.staffAccountCollection).doc(user.uid);
+    try {
+      await reference.create(record);
+      const reset = await firebaseAuthRequest('sendOobCode', { requestType: 'PASSWORD_RESET', email });
+      if (!reset.ok) {
+        await reference.delete();
+        await auth.deleteUser(user.uid);
+        console.error('Could not send branch manager password setup email:', reset.errorCode || 'unknown error');
+        res.status(503).json({ success: false, message: 'The manager account could not be activated because its password setup email failed to send.' });
+        return;
+      }
+    } catch (error) {
+      try {
+        await reference.delete();
+        await auth.deleteUser(user.uid);
+      } catch (cleanupError) {
+        console.error('Could not clean up an incomplete branch manager account:', cleanupError);
+      }
+      throw error;
+    }
+    res.status(201).json({ success: true, item: { id: user.uid, ...record } });
+  } catch (error) {
+    console.error('Could not create branch manager account:', error);
+    res.status(500).json({ success: false, message: 'Could not create this branch manager account.' });
+  }
+});
+
+adminRouter.put('/staff/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  const parsed = branchStaffSchema.safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(422).json({ success: false, message: 'Check the manager branch and account status.' });
+    return;
+  }
+  try {
+    const reference = getDb().collection(config.staffAccountCollection).doc(id.data);
+    const existing = await reference.get();
+    if (!existing.exists) {
+      res.status(404).json({ success: false, message: 'Branch manager account not found.' });
+      return;
+    }
+    const previous = existing.data() as Omit<BranchStaffAccount, 'id'>;
+    if (parsed.data.email.toLowerCase() !== previous.email.toLowerCase()) {
+      res.status(422).json({ success: false, message: 'A manager email cannot be changed here. Create a new account instead.' });
+      return;
+    }
+    const branch = await getDb().collection(config.branchCollection).doc(parsed.data.branchId).get();
+    if (!branch.exists || (parsed.data.status === 'active' && branch.data()?.['status'] !== 'active')) {
+      res.status(422).json({ success: false, message: 'An active manager must be assigned to an active branch.' });
+      return;
+    }
+    const auth = getFirebaseAuth();
+    await auth.updateUser(id.data, { disabled: parsed.data.status === 'inactive' });
+    const updatedAt = new Date().toISOString();
+    await reference.update({
+      branchId: parsed.data.branchId,
+      status: parsed.data.status,
+      updatedAt,
+    });
+    res.json({
+      success: true,
+      item: { id: id.data, ...previous, ...parsed.data, updatedAt },
+    });
+  } catch (error) {
+    console.error('Could not update branch manager account:', error);
+    res.status(500).json({ success: false, message: 'Could not update this branch manager account.' });
+  }
+});
+
+adminRouter.get('/students', preventAdminDataCaching, requirePortalUser, async (_req, res) => {
+  try {
+    const session = getPortalSession(res);
+    const collection = getDb().collection(config.studentCollection);
+    const snapshot = session.role === 'admin'
+      ? await collection.orderBy('createdAt', 'desc').limit(1001).get()
+      : await collection.get();
+    const records = snapshot.docs
+      .map((document) => {
       const data = document.data();
       return {
         id: document.id,
         ...data,
         branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
       } as StudentRecord;
-    });
+      })
+      .filter((student) => session.role === 'admin' || student.branchId === session.branchId)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    const truncated = records.length > 1000;
+    const items = records.slice(0, 1000);
     res.json({ success: true, items, truncated });
   } catch (error) {
     console.error('Could not load student records:', error);
@@ -306,7 +553,7 @@ adminRouter.get('/students', preventAdminDataCaching, requireAdmin, async (_req,
   }
 });
 
-adminRouter.post('/students', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.post('/students', preventAdminDataCaching, requirePortalUser, async (req, res) => {
   const parsed = studentRecordSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(422).json({ success: false, message: 'Check the student details, date formats, phone number, and fee amounts.' });
@@ -314,6 +561,11 @@ adminRouter.post('/students', preventAdminDataCaching, requireAdmin, async (req,
   }
   try {
     await ensureDefaultBranches();
+    const session = getPortalSession(res);
+    if (session.role === 'branch_manager' && parsed.data.branchId !== session.branchId) {
+      res.status(403).json({ success: false, message: 'You can only add students to your assigned branch.' });
+      return;
+    }
     if (!(await isActiveBranch(parsed.data.branchId))) {
       res.status(422).json({ success: false, message: 'Select an active branch for this student.' });
       return;
@@ -332,7 +584,7 @@ adminRouter.post('/students', preventAdminDataCaching, requireAdmin, async (req,
   }
 });
 
-adminRouter.put('/students/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.put('/students/:id', preventAdminDataCaching, requirePortalUser, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   const parsed = studentRecordSchema.safeParse(req.body);
   if (!id.success || !parsed.success) {
@@ -341,6 +593,11 @@ adminRouter.put('/students/:id', preventAdminDataCaching, requireAdmin, async (r
   }
   try {
     await ensureDefaultBranches();
+    const session = getPortalSession(res);
+    if (session.role === 'branch_manager' && parsed.data.branchId !== session.branchId) {
+      res.status(403).json({ success: false, message: 'You can only assign students to your branch.' });
+      return;
+    }
     if (!(await isActiveBranch(parsed.data.branchId))) {
       res.status(422).json({ success: false, message: 'Select an active branch for this student.' });
       return;
@@ -352,6 +609,11 @@ adminRouter.put('/students/:id', preventAdminDataCaching, requireAdmin, async (r
       return;
     }
     const previous = existing.data() as StudentRecord;
+    const previousBranchId = typeof previous.branchId === 'string' ? previous.branchId : HEAD_BRANCH_ID;
+    if (session.role === 'branch_manager' && previousBranchId !== session.branchId) {
+      res.status(404).json({ success: false, message: 'Student record not found.' });
+      return;
+    }
     const record: StudentRecordInput & { createdAt: string; updatedAt: string } = {
       ...parsed.data,
       createdAt: previous.createdAt,
@@ -365,7 +627,7 @@ adminRouter.put('/students/:id', preventAdminDataCaching, requireAdmin, async (r
   }
 });
 
-adminRouter.delete('/students/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.delete('/students/:id', preventAdminDataCaching, requirePortalUser, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   if (!id.success) {
     res.status(422).json({ success: false, message: 'Invalid student record.' });
@@ -375,6 +637,13 @@ adminRouter.delete('/students/:id', preventAdminDataCaching, requireAdmin, async
     const reference = getDb().collection(config.studentCollection).doc(id.data);
     const existing = await reference.get();
     if (!existing.exists) {
+      res.status(404).json({ success: false, message: 'Student record not found.' });
+      return;
+    }
+    const session = getPortalSession(res);
+    const student = existing.data() as StudentRecord;
+    if (session.role === 'branch_manager'
+      && (typeof student.branchId === 'string' ? student.branchId : HEAD_BRANCH_ID) !== session.branchId) {
       res.status(404).json({ success: false, message: 'Student record not found.' });
       return;
     }
@@ -413,7 +682,7 @@ class FeeCollectionError extends Error {
   }
 }
 
-adminRouter.get('/students/:id/fees', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.get('/students/:id/fees', preventAdminDataCaching, requirePortalUser, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   if (!id.success) {
     res.status(422).json({ success: false, message: 'Invalid student record.' });
@@ -423,6 +692,13 @@ adminRouter.get('/students/:id/fees', preventAdminDataCaching, requireAdmin, asy
     const studentReference = getDb().collection(config.studentCollection).doc(id.data);
     const student = await studentReference.get();
     if (!student.exists) {
+      res.status(404).json({ success: false, message: 'Student record not found.' });
+      return;
+    }
+    const session = getPortalSession(res);
+    const studentData = student.data() as StudentRecord;
+    if (session.role === 'branch_manager'
+      && (typeof studentData.branchId === 'string' ? studentData.branchId : HEAD_BRANCH_ID) !== session.branchId) {
       res.status(404).json({ success: false, message: 'Student record not found.' });
       return;
     }
@@ -461,7 +737,7 @@ adminRouter.get('/students/:id/fees', preventAdminDataCaching, requireAdmin, asy
   }
 });
 
-adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.post('/students/:id/fees', preventAdminDataCaching, requirePortalUser, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   const parsed = feeCollectionSchema.safeParse(req.body);
   if (!id.success || !parsed.success) {
@@ -470,6 +746,7 @@ adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, as
   }
   try {
     await ensureDefaultBranches();
+    const session = getPortalSession(res);
     const database = getDb();
     const studentReference = database.collection(config.studentCollection).doc(id.data);
     const monthReference = studentReference.collection('fee_months').doc(parsed.data.feeMonth);
@@ -482,6 +759,9 @@ adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, as
       }
       const student = studentSnapshot.data() as StudentRecord;
       const studentBranchId = typeof student.branchId === 'string' ? student.branchId : HEAD_BRANCH_ID;
+      if (session.role === 'branch_manager' && studentBranchId !== session.branchId) {
+        throw new FeeCollectionError(404, 'Student record not found.');
+      }
       if (parsed.data.feeMonth < student.enrollmentDate.slice(0, 7)) {
         throw new FeeCollectionError(422, 'The fee month cannot be before the enrollment month.');
       }
@@ -497,6 +777,9 @@ adminRouter.post('/students/:id/fees', preventAdminDataCaching, requireAdmin, as
         : monthSnapshot.exists
           ? HEAD_BRANCH_ID
           : studentBranchId;
+      if (session.role === 'branch_manager' && branchId !== session.branchId) {
+        throw new FeeCollectionError(403, 'This fee month belongs to another branch.');
+      }
       if (!Number.isSafeInteger(monthlyFee) || monthlyFee <= 0) {
         throw new FeeCollectionError(422, "Set this student's monthly fee before recording a collection.");
       }
@@ -564,7 +847,8 @@ class SalaryPaymentError extends Error {
   }
 }
 
-adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.get('/dashboard', preventAdminDataCaching, requirePortalUser, async (req, res) => {
+  const session = getPortalSession(res);
   const requestedMonth = req.query['month'] ?? new Date().toISOString().slice(0, 7);
   const monthResult = feeMonthSchema.safeParse(requestedMonth);
   const branchFilter = z.union([z.literal('all'), recordIdSchema]).safeParse(req.query['branchId'] ?? 'all');
@@ -572,7 +856,11 @@ adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req,
     res.status(422).json({ success: false, message: 'Select a valid dashboard month and branch.' });
     return;
   }
-  const selectedBranchId = branchFilter.data;
+  if (session.role === 'branch_manager' && branchFilter.data !== 'all' && branchFilter.data !== session.branchId) {
+    res.status(403).json({ success: false, message: 'You can only view your assigned branch.' });
+    return;
+  }
+  const selectedBranchId = session.role === 'branch_manager' ? session.branchId : branchFilter.data;
   const month = monthResult.data;
   try {
     await ensureDefaultBranches();
@@ -599,7 +887,7 @@ adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req,
     const branches = branchSnapshot.docs.map((document) => ({
       id: document.id,
       ...document.data(),
-    }) as BranchRecord);
+    }) as BranchRecord).filter((branch) => session.role === 'admin' || branch.id === session.branchId);
     if (selectedBranchId !== 'all' && !branches.some((branch) => branch.id === selectedBranchId)) {
       res.status(422).json({ success: false, message: 'Select a valid branch.' });
       return;
@@ -795,7 +1083,7 @@ adminRouter.get('/dashboard', preventAdminDataCaching, requireAdmin, async (req,
   }
 });
 
-adminRouter.get('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.get('/teachers/:id/salaries', preventAdminDataCaching, requirePortalUser, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   if (!id.success) {
     res.status(422).json({ success: false, message: 'Invalid teacher record.' });
@@ -805,6 +1093,13 @@ adminRouter.get('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin,
     const teacherReference = getDb().collection(config.teacherCollection).doc(id.data);
     const teacher = await teacherReference.get();
     if (!teacher.exists) {
+      res.status(404).json({ success: false, message: 'Teacher record not found.' });
+      return;
+    }
+    const session = getPortalSession(res);
+    const teacherData = teacher.data() as TeacherRecord;
+    if (session.role === 'branch_manager'
+      && (typeof teacherData.branchId === 'string' ? teacherData.branchId : HEAD_BRANCH_ID) !== session.branchId) {
       res.status(404).json({ success: false, message: 'Teacher record not found.' });
       return;
     }
@@ -829,7 +1124,7 @@ adminRouter.get('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin,
   }
 });
 
-adminRouter.post('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.post('/teachers/:id/salaries', preventAdminDataCaching, requirePortalUser, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   const parsed = salaryPaymentSchema.safeParse(req.body);
   if (!id.success || !parsed.success) {
@@ -838,6 +1133,7 @@ adminRouter.post('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin
   }
   try {
     await ensureDefaultBranches();
+    const session = getPortalSession(res);
     const database = getDb();
     const teacherReference = database.collection(config.teacherCollection).doc(id.data);
     const salaryMonthReference = teacherReference.collection('salary_months').doc(parsed.data.salaryMonth);
@@ -850,6 +1146,9 @@ adminRouter.post('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin
       }
       const teacher = teacherSnapshot.data() as TeacherRecord;
       const branchId = typeof teacher.branchId === 'string' ? teacher.branchId : HEAD_BRANCH_ID;
+      if (session.role === 'branch_manager' && branchId !== session.branchId) {
+        throw new SalaryPaymentError(404, 'Teacher record not found.');
+      }
       if (parsed.data.salaryMonth < teacher.joiningDate.slice(0, 7)) {
         throw new SalaryPaymentError(422, "The salary month cannot be before the teacher's joining month.");
       }
@@ -893,18 +1192,26 @@ adminRouter.post('/teachers/:id/salaries', preventAdminDataCaching, requireAdmin
   }
 });
 
-adminRouter.get('/teachers', preventAdminDataCaching, requireAdmin, async (_req, res) => {
+adminRouter.get('/teachers', preventAdminDataCaching, requirePortalUser, async (_req, res) => {
   try {
-    const snapshot = await getDb().collection(config.teacherCollection).orderBy('createdAt', 'desc').limit(1001).get();
-    const truncated = snapshot.docs.length > 1000;
-    const items = snapshot.docs.slice(0, 1000).map((document) => {
+    const session = getPortalSession(res);
+    const collection = getDb().collection(config.teacherCollection);
+    const snapshot = session.role === 'admin'
+      ? await collection.orderBy('createdAt', 'desc').limit(1001).get()
+      : await collection.get();
+    const records = snapshot.docs
+      .map((document) => {
       const data = document.data();
       return {
         id: document.id,
         ...data,
         branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
       } as TeacherRecord;
-    });
+      })
+      .filter((teacher) => session.role === 'admin' || teacher.branchId === session.branchId)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    const truncated = records.length > 1000;
+    const items = records.slice(0, 1000);
     res.json({ success: true, items, truncated });
   } catch (error) {
     console.error('Could not load teacher records:', error);
@@ -912,7 +1219,7 @@ adminRouter.get('/teachers', preventAdminDataCaching, requireAdmin, async (_req,
   }
 });
 
-adminRouter.post('/teachers', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.post('/teachers', preventAdminDataCaching, requirePortalUser, async (req, res) => {
   const parsed = teacherRecordSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(422).json({ success: false, message: 'Check the teacher details, contact information, joining date, and salary.' });
@@ -920,6 +1227,11 @@ adminRouter.post('/teachers', preventAdminDataCaching, requireAdmin, async (req,
   }
   try {
     await ensureDefaultBranches();
+    const session = getPortalSession(res);
+    if (session.role === 'branch_manager' && parsed.data.branchId !== session.branchId) {
+      res.status(403).json({ success: false, message: 'You can only add teachers to your assigned branch.' });
+      return;
+    }
     if (!(await isActiveBranch(parsed.data.branchId))) {
       res.status(422).json({ success: false, message: 'Select an active branch for this teacher.' });
       return;
@@ -938,7 +1250,7 @@ adminRouter.post('/teachers', preventAdminDataCaching, requireAdmin, async (req,
   }
 });
 
-adminRouter.put('/teachers/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.put('/teachers/:id', preventAdminDataCaching, requirePortalUser, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   const parsed = teacherRecordSchema.safeParse(req.body);
   if (!id.success || !parsed.success) {
@@ -947,6 +1259,11 @@ adminRouter.put('/teachers/:id', preventAdminDataCaching, requireAdmin, async (r
   }
   try {
     await ensureDefaultBranches();
+    const session = getPortalSession(res);
+    if (session.role === 'branch_manager' && parsed.data.branchId !== session.branchId) {
+      res.status(403).json({ success: false, message: 'You can only assign teachers to your branch.' });
+      return;
+    }
     if (!(await isActiveBranch(parsed.data.branchId))) {
       res.status(422).json({ success: false, message: 'Select an active branch for this teacher.' });
       return;
@@ -958,6 +1275,11 @@ adminRouter.put('/teachers/:id', preventAdminDataCaching, requireAdmin, async (r
       return;
     }
     const previous = existing.data() as TeacherRecord;
+    const previousBranchId = typeof previous.branchId === 'string' ? previous.branchId : HEAD_BRANCH_ID;
+    if (session.role === 'branch_manager' && previousBranchId !== session.branchId) {
+      res.status(404).json({ success: false, message: 'Teacher record not found.' });
+      return;
+    }
     const record: TeacherRecordInput & { createdAt: string; updatedAt: string } = {
       ...parsed.data,
       createdAt: previous.createdAt,
@@ -971,7 +1293,7 @@ adminRouter.put('/teachers/:id', preventAdminDataCaching, requireAdmin, async (r
   }
 });
 
-adminRouter.delete('/teachers/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
+adminRouter.delete('/teachers/:id', preventAdminDataCaching, requirePortalUser, async (req, res) => {
   const id = recordIdSchema.safeParse(req.params.id);
   if (!id.success) {
     res.status(422).json({ success: false, message: 'Invalid teacher record.' });
@@ -981,6 +1303,13 @@ adminRouter.delete('/teachers/:id', preventAdminDataCaching, requireAdmin, async
     const reference = getDb().collection(config.teacherCollection).doc(id.data);
     const existing = await reference.get();
     if (!existing.exists) {
+      res.status(404).json({ success: false, message: 'Teacher record not found.' });
+      return;
+    }
+    const session = getPortalSession(res);
+    const teacher = existing.data() as TeacherRecord;
+    if (session.role === 'branch_manager'
+      && (typeof teacher.branchId === 'string' ? teacher.branchId : HEAD_BRANCH_ID) !== session.branchId) {
       res.status(404).json({ success: false, message: 'Teacher record not found.' });
       return;
     }
@@ -1000,10 +1329,25 @@ adminRouter.delete('/teachers/:id', preventAdminDataCaching, requireAdmin, async
   }
 });
 
-adminRouter.get('/inquiries', requireAdmin, async (_req, res) => {
+adminRouter.get('/inquiries', preventAdminDataCaching, requirePortalUser, async (_req, res) => {
   try {
-    const snap = await getDb().collection(config.collection).orderBy('createdAt', 'desc').limit(200).get();
-    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Inquiry);
+    const session = getPortalSession(res);
+    const collection = getDb().collection(config.collection);
+    const snap = session.role === 'admin'
+      ? await collection.orderBy('createdAt', 'desc').limit(200).get()
+      : await collection.get();
+    const items = snap.docs
+      .map((document) => {
+        const data = document.data();
+        return {
+          id: document.id,
+          ...data,
+          branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+        } as Inquiry;
+      })
+      .filter((item) => session.role === 'admin' || item.branchId === session.branchId)
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .slice(0, 200);
     res.json({ success: true, items });
   } catch (err) {
     console.error(err);
@@ -1011,18 +1355,139 @@ adminRouter.get('/inquiries', requireAdmin, async (_req, res) => {
   }
 });
 
-const statusSchema = z.object({ status: z.enum(STATUSES) });
+const statusSchema = z.object({
+  status: z.enum(STATUSES),
+  branchId: recordIdSchema.optional(),
+}).strict();
 
-adminRouter.patch('/inquiries/:id', requireAdmin, async (req, res) => {
+adminRouter.patch('/inquiries/:id', requirePortalUser, async (req, res) => {
   const parsed = statusSchema.safeParse(req.body);
   const id = req.params.id;
   if (!parsed.success || !id) { res.status(422).json({ success: false, message: 'Invalid status.' }); return; }
   try {
-    await getDb().collection(config.collection).doc(id).update({ status: parsed.data.status });
+    const reference = getDb().collection(config.collection).doc(id);
+    const existing = await reference.get();
+    if (!existing.exists) {
+      res.status(404).json({ success: false, message: 'Enquiry not found.' });
+      return;
+    }
+    const session = getPortalSession(res);
+    const existingData = existing.data();
+    const currentBranchId = typeof existingData?.['branchId'] === 'string' ? existingData['branchId'] : HEAD_BRANCH_ID;
+    if (session.role === 'branch_manager' && currentBranchId !== session.branchId) {
+      res.status(404).json({ success: false, message: 'Enquiry not found.' });
+      return;
+    }
+    if (existingData?.['status'] === 'joined') {
+      if (parsed.data.status !== 'joined' || (parsed.data.branchId && parsed.data.branchId !== currentBranchId)) {
+        res.status(409).json({ success: false, message: 'An enrolled enquiry cannot be reassigned or have its status changed.' });
+        return;
+      }
+    } else if (parsed.data.status === 'joined') {
+      res.status(422).json({ success: false, message: 'Use the enrollment action to mark an enquiry as joined.' });
+      return;
+    }
+    if (session.role === 'branch_manager' && parsed.data.branchId && parsed.data.branchId !== session.branchId) {
+      res.status(403).json({ success: false, message: 'You can only assign enquiries to your branch.' });
+      return;
+    }
+    if (session.role === 'admin' && parsed.data.branchId) {
+      await ensureDefaultBranches();
+      if (!(await isActiveBranch(parsed.data.branchId))) {
+        res.status(422).json({ success: false, message: 'Assign the enquiry to an active branch.' });
+        return;
+      }
+    }
+    await reference.update({
+      status: parsed.data.status,
+      ...(session.role === 'admin' && parsed.data.branchId ? { branchId: parsed.data.branchId } : {}),
+    });
     res.json({ success: true });
   } catch (err) {
     console.error(err);
     res.status(500).json({ success: false, message: 'Could not update.' });
+  }
+});
+
+class AdmissionConversionError extends Error {
+  constructor(readonly statusCode: number, message: string) {
+    super(message);
+  }
+}
+
+adminRouter.post('/inquiries/:id/convert', preventAdminDataCaching, requirePortalUser, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  const parsed = studentRecordSchema.safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(422).json({ success: false, message: 'Complete the student details, including course, branch, enrollment date, and monthly fee.' });
+    return;
+  }
+  try {
+    await ensureDefaultBranches();
+    if (!(await isActiveBranch(parsed.data.branchId))) {
+      res.status(422).json({ success: false, message: 'The enquiry must be assigned to an active branch before enrollment.' });
+      return;
+    }
+    const session = getPortalSession(res);
+    const database = getDb();
+    const inquiryReference = database.collection(config.collection).doc(id.data);
+    const studentReference = database.collection(config.studentCollection).doc();
+    const now = new Date().toISOString();
+    const result = await database.runTransaction(async (transaction) => {
+      const inquirySnapshot = await transaction.get(inquiryReference);
+      if (!inquirySnapshot.exists) {
+        throw new AdmissionConversionError(404, 'Enquiry not found.');
+      }
+      const inquiry = inquirySnapshot.data();
+      const branchId = typeof inquiry?.['branchId'] === 'string' ? inquiry['branchId'] : HEAD_BRANCH_ID;
+      if (session.role === 'branch_manager' && branchId !== session.branchId) {
+        throw new AdmissionConversionError(404, 'Enquiry not found.');
+      }
+      if (parsed.data.branchId !== branchId) {
+        throw new AdmissionConversionError(422, 'The student must be assigned to the enquiry’s branch.');
+      }
+      if (typeof inquiry?.['studentId'] === 'string') {
+        const existingStudentReference = database.collection(config.studentCollection).doc(inquiry['studentId']);
+        const existingStudent = await transaction.get(existingStudentReference);
+        if (!existingStudent.exists) {
+          throw new AdmissionConversionError(409, 'This enquiry points to a missing student record. Contact the administrator.');
+        }
+        const existingStudentData = existingStudent.data();
+        const studentBranchId = typeof existingStudentData?.['branchId'] === 'string'
+          ? existingStudentData['branchId']
+          : HEAD_BRANCH_ID;
+        if (studentBranchId !== branchId) {
+          throw new AdmissionConversionError(409, 'This enquiry is linked to a student in a different branch. Contact the administrator.');
+        }
+        if (inquiry?.['status'] !== 'joined') {
+          transaction.update(inquiryReference, { status: 'joined', updatedAt: now });
+        }
+        return {
+          created: false,
+          item: { id: existingStudent.id, ...existingStudentData } as StudentRecord,
+        };
+      }
+      const record: StudentRecordInput & { createdAt: string; updatedAt: string } = {
+        ...parsed.data,
+        createdAt: now,
+        updatedAt: now,
+      };
+      transaction.create(studentReference, record);
+      transaction.update(inquiryReference, {
+        status: 'joined',
+        studentId: studentReference.id,
+        updatedAt: now,
+      });
+      return { created: true, item: { id: studentReference.id, ...record } };
+    });
+    res.status(result.created ? 201 : 200).json({ success: true, item: result.item });
+  } catch (error) {
+    if (error instanceof AdmissionConversionError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    console.error('Could not convert enquiry to student record:', error);
+    res.status(500).json({ success: false, message: 'Could not convert this enquiry to a student record.' });
   }
 });
 

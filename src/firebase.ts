@@ -1,5 +1,6 @@
 import { initializeApp, cert, applicationDefault, getApps } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getAuth, type Auth } from 'firebase-admin/auth';
 import { readFileSync } from 'node:fs';
 import { config } from './config.js';
 
@@ -19,4 +20,9 @@ export function getDb(): Firestore {
     db = getFirestore();
   }
   return db;
+}
+
+export function getFirebaseAuth(): Auth {
+  getDb();
+  return getAuth();
 }

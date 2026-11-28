@@ -28,12 +28,31 @@ export interface BranchRecord extends BranchRecordInput {
   updatedAt: string;
 }
 
+export interface BranchStaffAccount {
+  id: string;
+  email: string;
+  role: 'branch_manager';
+  branchId: string;
+  status: 'active' | 'inactive';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FamilyAccount {
+  id: string;
+  email: string;
+  studentIds: string[];
+  status: 'active' | 'inactive';
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface InquiryInput {
   studentName: string; parentName: string; phone: string; email: string;
   classLevel: (typeof CLASSES)[number]; board: (typeof BOARDS)[number]; courseType: (typeof COURSE_TYPES)[number]; stream: (typeof STREAMS)[number];
   subjects: string; message: string;
 }
-export interface Inquiry extends InquiryInput { id: string; status: InquiryStatus; createdAt: string; }
+export interface Inquiry extends InquiryInput { id: string; branchId: string; status: InquiryStatus; studentId?: string; createdAt: string; }
 export interface ReviewInput { firstName: string; reviewerType: (typeof REVIEWER_TYPES)[number]; rating: number; reviewText: string; consent: boolean; }
 export interface StudentReview extends ReviewInput { id: string; status: ReviewStatus; createdAt: string; }
 export interface PublicReview { firstName: string; reviewerType: (typeof REVIEWER_TYPES)[number]; rating: number; reviewText: string; createdAt: string; }
