@@ -5,8 +5,12 @@ export const STREAMS = ['', 'Science', 'Commerce', 'Arts'] as const;
 export const STATUSES = ['new', 'contacted', 'joined', 'closed'] as const;
 export const REVIEW_STATUSES = ['pending', 'approved', 'rejected'] as const;
 export const REVIEWER_TYPES = ['Student', 'Parent'] as const;
+export const STUDENT_STATUSES = ['active', 'completed', 'withdrawn'] as const;
+export const TEACHER_STATUSES = ['active', 'on_leave', 'inactive'] as const;
 export type InquiryStatus = (typeof STATUSES)[number];
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
+export type StudentStatus = (typeof STUDENT_STATUSES)[number];
+export type TeacherStatus = (typeof TEACHER_STATUSES)[number];
 
 export interface InquiryInput {
   studentName: string; parentName: string; phone: string; email: string;
@@ -17,3 +21,56 @@ export interface Inquiry extends InquiryInput { id: string; status: InquiryStatu
 export interface ReviewInput { firstName: string; reviewerType: (typeof REVIEWER_TYPES)[number]; rating: number; reviewText: string; consent: boolean; }
 export interface StudentReview extends ReviewInput { id: string; status: ReviewStatus; createdAt: string; }
 export interface PublicReview { firstName: string; reviewerType: (typeof REVIEWER_TYPES)[number]; rating: number; reviewText: string; createdAt: string; }
+export interface StudentRecordInput {
+  studentName: string;
+  guardianName: string;
+  guardianPhone: string;
+  classLevel: (typeof CLASSES)[number];
+  board: Exclude<(typeof BOARDS)[number], ''>;
+  courseType: Exclude<(typeof COURSE_TYPES)[number], ''>;
+  schoolName: string;
+  enrollmentDate: string;
+  status: StudentStatus;
+  dateOfBirth: string;
+  address: string;
+  monthlyFee: number;
+}
+export interface StudentRecord extends StudentRecordInput {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export const FEE_PAYMENT_METHODS = ['cash', 'upi', 'bank_transfer', 'cheque', 'other'] as const;
+export type FeePaymentMethod = (typeof FEE_PAYMENT_METHODS)[number];
+export interface StudentFeeCollectionInput {
+  feeMonth: string;
+  paymentDate: string;
+  amount: number;
+  method: FeePaymentMethod;
+  reference: string;
+  note: string;
+}
+export interface StudentFeeCollection extends StudentFeeCollectionInput {
+  id: string;
+  studentId: string;
+  monthlyFee: number;
+  createdAt: string;
+  createdBy: string;
+}
+export interface TeacherRecordInput {
+  teacherName: string;
+  phone: string;
+  email: string;
+  subjects: string;
+  classesBoards: string;
+  qualification: string;
+  joiningDate: string;
+  status: TeacherStatus;
+  address: string;
+  monthlySalary: number | null;
+}
+export interface TeacherRecord extends TeacherRecordInput {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+}

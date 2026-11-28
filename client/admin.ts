@@ -39,8 +39,63 @@ interface Review {
   createdAt: string;
 }
 
+interface StudentRecord {
+  id: string;
+  studentName: string;
+  guardianName: string;
+  guardianPhone: string;
+  classLevel: string;
+  board: string;
+  courseType: string;
+  schoolName: string;
+  enrollmentDate: string;
+  status: 'active' | 'completed' | 'withdrawn';
+  dateOfBirth: string;
+  address: string;
+  monthlyFee: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StudentFeeCollection {
+  id: string;
+  studentId: string;
+  feeMonth: string;
+  paymentDate: string;
+  amount: number;
+  method: 'cash' | 'upi' | 'bank_transfer' | 'cheque' | 'other';
+  reference: string;
+  note: string;
+  monthlyFee: number;
+  createdAt: string;
+  createdBy: string;
+}
+
+interface StudentFeeMonth {
+  feeMonth: string;
+  monthlyFee: number;
+  amountPaid: number;
+}
+
+interface TeacherRecord {
+  id: string;
+  teacherName: string;
+  phone: string;
+  email: string;
+  subjects: string;
+  classesBoards: string;
+  qualification: string;
+  joiningDate: string;
+  status: 'active' | 'on_leave' | 'inactive';
+  address: string;
+  monthlySalary: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface ListResponse<T> extends ApiError {
   items: T[];
+  truncated?: boolean;
 }
 
 interface SitePage {
@@ -51,7 +106,7 @@ interface SitePage {
   description: string;
 }
 
-type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'inquiries' | 'reviews';
+type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'students' | 'teachers' | 'inquiries' | 'reviews';
 
 const root = document.querySelector<HTMLElement>('#app');
 const ADMIN_EMAIL = 'ydkcoachingcenter@gmail.com';
@@ -251,6 +306,8 @@ function adminShell(
     { id: 'pages', label: 'Pages', icon: 'P' },
     { id: 'media', label: 'Media', icon: 'M' },
     { id: 'settings', label: 'Shared content', icon: 'S' },
+    { id: 'students', label: 'Students', icon: 'T' },
+    { id: 'teachers', label: 'Teachers', icon: 'F' },
     { id: 'inquiries', label: 'Enquiries', icon: 'E' },
     { id: 'reviews', label: 'Reviews', icon: 'R' },
   ];
@@ -273,6 +330,8 @@ function adminShell(
         pages: () => showPages(),
         media: () => { void showMedia(); },
         settings: () => { void showSharedContent(); },
+        students: () => { void showStudents(); },
+        teachers: () => { void showTeachers(); },
         inquiries: () => { void showInquiries(); },
         reviews: () => { void showReviews(); },
       };
@@ -369,6 +428,8 @@ async function showDashboard(): Promise<void> {
     el('div', { class: 'wp-action-grid' },
       cardLink('Pages', 'Edit page content and preview changes.', 'Open Pages', showPages, 'P'),
       cardLink('Media library', 'Update the images used across the site.', 'Open Media', () => { void showMedia(); }, 'M'),
+      cardLink('Student records', 'Maintain enrolments, guardian details, and fee balances.', 'Manage Students', () => { void showStudents(); }, 'T'),
+      cardLink('Teacher records', 'Manage teacher contacts, subjects, and employment details.', 'Manage Teachers', () => { void showTeachers(); }, 'F'),
       cardLink('Enquiries', 'Review and update student enquiry status.', 'View Enquiries', () => { void showInquiries(); }, 'E'),
       cardLink('Reviews', 'Moderate reviews submitted by students and parents.', 'Manage Reviews', () => { void showReviews(); }, 'R'),
     ),
@@ -705,6 +766,784 @@ function showMedia(): Promise<void> {
 
 function showSharedContent(): Promise<void> {
   return showContentSettings('shared');
+}
+
+function csvCell(value: string | number): string {
+  const text = String(value);
+  const safe = /^[=+\-@]/.test(text.trimStart()) ? `'${text}` : text;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function localDateInputValue(date = new Date()): string {
+  const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return localDate.toISOString().slice(0, 10);
+}
+
+function exportStudents(records: StudentRecord[]): void {
+  const headers = [
+    'Student name',
+    'Parent/guardian',
+    'Guardian phone',
+    'Class',
+    'Board',
+    'Course',
+    'School',
+    'Enrollment date',
+    'Status',
+    'Date of birth',
+    'Address',
+    'Monthly fee (INR)',
+  ];
+  const lines = [
+    headers,
+    ...records.map((record) => [
+      record.studentName,
+      record.guardianName,
+      record.guardianPhone,
+      record.classLevel,
+      record.board,
+      record.courseType,
+      record.schoolName,
+      record.enrollmentDate,
+      record.status,
+      record.dateOfBirth,
+      record.address,
+      record.monthlyFee,
+    ]),
+  ].map((row) => row.map(csvCell).join(','));
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = el('a', { href: url, download: `ydk-students-${localDateInputValue()}.csv` });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function showStudentForm(student?: StudentRecord): void {
+  const defaults = {
+    studentName: '',
+    guardianName: '',
+    guardianPhone: '',
+    classLevel: '',
+    board: '',
+    courseType: '',
+    schoolName: '',
+    enrollmentDate: localDateInputValue(),
+    status: 'active',
+    dateOfBirth: '',
+    address: '',
+    monthlyFee: '',
+  };
+  const values = student ?? defaults;
+  const form = el('form', { class: 'wp-student-form' });
+  const textField = (
+    name: string,
+    value: string,
+    attrs: Record<string, string> = {},
+  ): HTMLInputElement => {
+    const input = el('input', { name, ...attrs });
+    input.value = value;
+    return input;
+  };
+  const selectField = (
+    name: string,
+    label: string,
+    choices: string[],
+    value: string,
+  ): HTMLSelectElement => {
+    const select = el('select', { name, required: '' });
+    choices.forEach((choice) => {
+      const option = el('option', { value: choice }, choice || `Choose ${label.toLowerCase()}`);
+      option.selected = choice === value;
+      select.append(option);
+    });
+    select.setAttribute('aria-label', label);
+    return select;
+  };
+  const field = (label: string, control: HTMLElement): HTMLElement =>
+    el('label', { class: 'wp-student-field' }, label, control);
+
+  const studentName = textField('studentName', values.studentName, { type: 'text', required: '', maxlength: '120', autocomplete: 'off' });
+  const guardianName = textField('guardianName', values.guardianName, { type: 'text', required: '', maxlength: '120', autocomplete: 'off' });
+  const guardianPhone = textField('guardianPhone', values.guardianPhone, { type: 'tel', required: '', maxlength: '16', placeholder: '10-digit mobile number', autocomplete: 'tel' });
+  const classLevel = selectField('classLevel', 'Class', ['', 'Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'], values.classLevel);
+  const board = selectField('board', 'Board', ['', 'WBSCE', 'CBSE', 'ICSE'], values.board);
+  const courseType = selectField('courseType', 'Course/program', ['', 'Regular classes', 'Crash Course', 'Winter Crash Course'], values.courseType);
+  const schoolName = textField('schoolName', values.schoolName, { type: 'text', maxlength: '160', autocomplete: 'off' });
+  const enrollmentDate = textField('enrollmentDate', values.enrollmentDate, { type: 'date', required: '' });
+  const status = selectField('status', 'Enrollment status', ['active', 'completed', 'withdrawn'], values.status);
+  const dateOfBirth = textField('dateOfBirth', values.dateOfBirth, { type: 'date' });
+  const monthlyFee = textField('monthlyFee', String(values.monthlyFee), { type: 'number', min: '1', max: '10000000', step: '1', required: '', placeholder: 'Monthly tuition amount' });
+  const address = el('textarea', { name: 'address', rows: '3', maxlength: '500', placeholder: 'Optional; store only if needed.' });
+  address.value = values.address;
+  const feedback = el('p', { class: 'wp-student-feedback', role: 'alert', 'aria-live': 'polite' });
+  const saveButton = el('button', { class: 'wp-button is-primary', type: 'submit' }, student ? 'Save student' : 'Add student');
+  const cancel = el('button', { class: 'wp-button', type: 'button' }, 'Cancel');
+
+  form.append(
+    el('section', { class: 'wp-student-form-section' },
+      el('h2', {}, 'Student and guardian'),
+      el('div', { class: 'wp-student-fields-grid' },
+        field('Student name', studentName),
+        field('Parent/guardian name', guardianName),
+        field('Parent/guardian phone', guardianPhone),
+      ),
+    ),
+    el('section', { class: 'wp-student-form-section' },
+      el('h2', {}, 'Course and enrolment'),
+      el('div', { class: 'wp-student-fields-grid' },
+        field('Class', classLevel),
+        field('Board', board),
+        field('Course/program', courseType),
+        field('School name (optional)', schoolName),
+        field('Enrollment date', enrollmentDate),
+        field('Enrollment status', status),
+      ),
+    ),
+    el('section', { class: 'wp-student-form-section' },
+      el('h2', {}, 'Joined course and additional details'),
+      el('div', { class: 'wp-student-fields-grid' },
+        field('Monthly course fee (INR)', monthlyFee),
+        field('Date of birth (optional)', dateOfBirth),
+        field('Home address (optional)', address),
+      ),
+      el('p', { class: 'wp-field-help' }, 'Record each payment separately from the student’s Fees page. Avoid storing personal details you do not need.'),
+    ),
+    el('div', { class: 'wp-student-form-actions' }, feedback, cancel, saveButton),
+  );
+  form.addEventListener('input', () => { hasUnsavedChanges = true; });
+  cancel.addEventListener('click', () => navigate(() => { void showStudents(); }));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    feedback.textContent = '';
+    saveButton.disabled = true;
+    const formData = new FormData(form);
+    const body = {
+      studentName: String(formData.get('studentName') ?? ''),
+      guardianName: String(formData.get('guardianName') ?? ''),
+      guardianPhone: String(formData.get('guardianPhone') ?? ''),
+      classLevel: String(formData.get('classLevel') ?? ''),
+      board: String(formData.get('board') ?? ''),
+      courseType: String(formData.get('courseType') ?? ''),
+      schoolName: String(formData.get('schoolName') ?? ''),
+      enrollmentDate: String(formData.get('enrollmentDate') ?? ''),
+      status: String(formData.get('status') ?? ''),
+      dateOfBirth: String(formData.get('dateOfBirth') ?? ''),
+      address: String(formData.get('address') ?? ''),
+      monthlyFee: Number(formData.get('monthlyFee')),
+    };
+    try {
+      await api(`/api/admin/students${student ? `/${encodeURIComponent(student.id)}` : ''}`, {
+        method: student ? 'PUT' : 'POST',
+        body: JSON.stringify(body),
+      });
+      hasUnsavedChanges = false;
+      await showStudents(student ? 'Student record updated.' : 'Student record added.');
+    } catch (error) {
+      feedback.textContent = error instanceof Error ? error.message : 'Could not save this student record.';
+    } finally {
+      saveButton.disabled = false;
+    }
+  });
+
+  const content = el('section', { class: 'wp-student-form-card' }, form);
+  adminShell(
+    'students',
+    student ? 'Edit student' : 'Add student',
+    'Student records are private and visible only in this admin portal.',
+    content,
+  );
+}
+
+async function showStudents(notice?: string): Promise<void> {
+  try {
+    const response = await api<ListResponse<StudentRecord>>('/api/admin/students');
+    let records = response.items;
+    const search = el('input', { type: 'search', placeholder: 'Search name, guardian, phone, or school', 'aria-label': 'Search student records' });
+    const classFilter = el('select', { 'aria-label': 'Filter by class' },
+      el('option', { value: '' }, 'All classes'),
+      ...['Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'Class 11', 'Class 12'].map((value) => el('option', { value }, value)),
+    );
+    const boardFilter = el('select', { 'aria-label': 'Filter by board' },
+      el('option', { value: '' }, 'All boards'),
+      ...['WBSCE', 'CBSE', 'ICSE'].map((value) => el('option', { value }, value)),
+    );
+    const courseFilter = el('select', { 'aria-label': 'Filter by course' },
+      el('option', { value: '' }, 'All courses'),
+      ...['Regular classes', 'Crash Course', 'Winter Crash Course'].map((value) => el('option', { value }, value)),
+    );
+    const statusFilter = el('select', { 'aria-label': 'Filter by status' },
+      el('option', { value: '' }, 'All statuses'),
+      ...['active', 'completed', 'withdrawn'].map((value) => el('option', { value }, value)),
+    );
+    const tableBody = el('tbody');
+    const count = el('span', { class: 'wp-list-count' });
+    const exportButton = el('button', { class: 'wp-button', type: 'button' }, 'Export CSV');
+    const addButton = el('button', { class: 'wp-button is-primary', type: 'button' }, 'Add student');
+    const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+
+    const filteredRecords = (): StudentRecord[] => {
+      const query = search.value.trim().toLocaleLowerCase();
+      return records.filter((record) => {
+        const searchable = `${record.studentName} ${record.guardianName} ${record.guardianPhone} ${record.schoolName}`.toLocaleLowerCase();
+        return (!query || searchable.includes(query))
+          && (!classFilter.value || record.classLevel === classFilter.value)
+          && (!boardFilter.value || record.board === boardFilter.value)
+          && (!courseFilter.value || record.courseType === courseFilter.value)
+          && (!statusFilter.value || record.status === statusFilter.value);
+      });
+    };
+
+    const renderRows = (): void => {
+      const visible = filteredRecords();
+      count.textContent = `${visible.length} of ${records.length} students`;
+      exportButton.disabled = visible.length === 0;
+      const rows = visible.map((record) => {
+        const edit = el('button', { class: 'wp-table-action', type: 'button' }, 'Edit');
+        edit.addEventListener('click', () => navigate(() => showStudentForm(record)));
+        const fees = el('button', { class: 'wp-table-action', type: 'button' }, 'Fees');
+        fees.addEventListener('click', () => navigate(() => { void showStudentFees(record); }));
+        const remove = el('button', { class: 'wp-table-action is-danger', type: 'button' }, 'Delete');
+        remove.addEventListener('click', async () => {
+          if (!window.confirm(`Permanently delete the record for ${record.studentName}? This cannot be undone.`)) return;
+          remove.disabled = true;
+          try {
+            await api(`/api/admin/students/${encodeURIComponent(record.id)}`, { method: 'DELETE' });
+            records = records.filter((candidate) => candidate.id !== record.id);
+            renderRows();
+          } catch (error) {
+            remove.disabled = false;
+            showLoadError(error);
+          }
+        });
+        const statusBadge = el('span', { class: `wp-student-status is-${record.status}` }, record.status);
+        const identityCell = el('td', {},
+          el('strong', { class: 'wp-student-name' }, record.studentName),
+          el('span', { class: 'wp-student-subline' }, record.guardianName),
+          el('span', { class: 'wp-student-subline' }, record.guardianPhone),
+        );
+        return el('tr', {},
+          identityCell,
+          el('td', {}, `${record.classLevel} · ${record.board}`),
+          el('td', {},
+            record.courseType,
+            el('span', { class: 'wp-student-subline' }, record.schoolName || 'School not added'),
+          ),
+          el('td', {}, record.enrollmentDate),
+          el('td', {}, money.format(record.monthlyFee)),
+          el('td', {}, statusBadge),
+          el('td', { class: 'wp-student-actions' }, fees, edit, remove),
+        );
+      });
+      tableBody.replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '7', class: 'wp-student-empty' }, 'No student records match these filters.'))]));
+    };
+
+    [search, classFilter, boardFilter, courseFilter, statusFilter].forEach((control) => {
+      control.addEventListener('input', renderRows);
+      control.addEventListener('change', renderRows);
+    });
+    addButton.addEventListener('click', () => navigate(() => showStudentForm()));
+    exportButton.addEventListener('click', () => {
+      const visible = filteredRecords();
+      if (!visible.length || !window.confirm('Export the filtered student records, including personal and fee details? Keep the CSV secure.')) return;
+      exportStudents(visible);
+    });
+
+    const content = el('section', { class: 'wp-students-page' },
+      ...(notice ? [el('p', { class: 'wp-notice is-success', role: 'status' }, notice)] : []),
+      el('div', { class: 'wp-students-toolbar' },
+        el('div', { class: 'wp-students-toolbar-main' }, search, classFilter, boardFilter, courseFilter, statusFilter),
+        el('div', { class: 'wp-students-toolbar-actions' }, count, exportButton, addButton),
+      ),
+      ...(response.truncated ? [el('p', { class: 'wp-notice is-warning' }, 'Showing the 1,000 most recently added records. Refine the filters or contact your administrator if you need more records.')] : []),
+      el('div', { class: 'wp-table-wrap' },
+        el('table', { class: 'wp-table wp-student-table' },
+          el('thead', {}, el('tr', {},
+            ...['Student / guardian', 'Class / board', 'Course / school', 'Enrolled', 'Monthly fee', 'Status', 'Actions'].map((label) => el('th', {}, label)),
+          )),
+          tableBody,
+        ),
+      ),
+    );
+    adminShell('students', 'Student records', 'Private enrolment and fee information for your students.', content);
+    renderRows();
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes('log in')) {
+      showLogin();
+      return;
+    }
+    adminShell('students', 'Student records', 'Private enrolment and fee information for your students.', el('div', { class: 'wp-empty-state' }, 'Could not load student records.'));
+    showLoadError(error);
+  }
+}
+
+async function showStudentFees(student: StudentRecord, notice?: string): Promise<void> {
+  try {
+    const response = await api<ListResponse<StudentFeeCollection> & { months: StudentFeeMonth[] }>(
+      `/api/admin/students/${encodeURIComponent(student.id)}/fees`,
+    );
+    const records = response.items;
+    const currentMonth = localDateInputValue().slice(0, 7);
+    const enrollmentMonth = student.enrollmentDate.slice(0, 7);
+    const profileMonthlyFee = Number.isSafeInteger(student.monthlyFee) && student.monthlyFee > 0
+      ? student.monthlyFee
+      : 0;
+    const monthInput = el('input', {
+      type: 'month',
+      name: 'feeMonth',
+      min: enrollmentMonth,
+      value: currentMonth < enrollmentMonth ? enrollmentMonth : currentMonth,
+      required: '',
+    });
+    const monthlyFeeValue = el('strong', {});
+    const collectedValue = el('strong', {});
+    const balanceValue = el('strong', {});
+    const statusValue = el('span', { class: 'wp-student-status' });
+    const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+
+    const getSummary = (feeMonth: string): { monthlyFee: number; collected: number; balance: number; status: string } => {
+      const monthRecords = records.filter((record) => record.feeMonth === feeMonth);
+      const monthData = response.months.find((month) => month.feeMonth === feeMonth);
+      const monthlyFee = monthData?.monthlyFee ?? monthRecords[0]?.monthlyFee ?? profileMonthlyFee;
+      const collected = monthData?.amountPaid ?? monthRecords.reduce((sum, record) => sum + record.amount, 0);
+      const balance = feeMonth < enrollmentMonth || monthlyFee <= 0 ? 0 : Math.max(0, monthlyFee - collected);
+      const status = feeMonth < enrollmentMonth
+        ? 'Not enrolled'
+        : monthlyFee <= 0
+          ? 'Fee not set'
+        : feeMonth > currentMonth && collected === 0
+          ? 'Upcoming'
+          : balance === 0
+            ? 'Paid'
+            : collected > 0
+              ? 'Partial'
+              : 'Due';
+      return { monthlyFee, collected, balance, status };
+    };
+
+    const updateSummary = (): void => {
+      const summary = getSummary(monthInput.value);
+      monthlyFeeValue.textContent = money.format(summary.monthlyFee);
+      collectedValue.textContent = money.format(summary.collected);
+      balanceValue.textContent = money.format(summary.balance);
+      statusValue.textContent = summary.status;
+      statusValue.className = `wp-student-status is-${summary.status.toLowerCase().replace(/\s+/g, '-')}`;
+    };
+
+    const paymentDate = el('input', { type: 'date', name: 'paymentDate', required: '' });
+    paymentDate.value = localDateInputValue();
+    const amount = el('input', { type: 'number', name: 'amount', min: '1', max: String(student.monthlyFee), step: '1', required: '' });
+    let manuallySetAmount = false;
+    const method = el('select', { name: 'method', required: '' },
+      el('option', { value: 'cash' }, 'Cash'),
+      el('option', { value: 'upi' }, 'UPI'),
+      el('option', { value: 'bank_transfer' }, 'Bank transfer'),
+      el('option', { value: 'cheque' }, 'Cheque'),
+      el('option', { value: 'other' }, 'Other'),
+    );
+    const reference = el('input', { type: 'text', name: 'reference', maxlength: '120', placeholder: 'Optional receipt/transaction reference' });
+    const note = el('textarea', { name: 'note', rows: '2', maxlength: '500', placeholder: 'Optional note' });
+    const feedback = el('p', { class: 'wp-student-feedback', role: 'alert', 'aria-live': 'polite' });
+    const saveButton = el('button', { class: 'wp-button is-primary', type: 'submit' }, 'Record collection');
+    const form = el('form', { class: 'wp-student-form wp-fee-collection-form' },
+      el('section', { class: 'wp-student-form-section' },
+        el('h2', {}, 'Record a payment'),
+        el('div', { class: 'wp-student-fields-grid' },
+          el('label', { class: 'wp-student-field' }, 'Payment date', paymentDate),
+          el('label', { class: 'wp-student-field' }, 'Amount received (INR)', amount),
+          el('label', { class: 'wp-student-field' }, 'Payment method', method),
+          el('label', { class: 'wp-student-field' }, 'Receipt/transaction reference (optional)', reference),
+          el('label', { class: 'wp-student-field' }, 'Note (optional)', note),
+        ),
+        el('p', { class: 'wp-field-help' }, 'Each entry covers one month. Partial payments are allowed; the remaining balance stays due.'),
+      ),
+      el('div', { class: 'wp-student-form-actions' }, feedback, saveButton),
+    );
+
+    const updateDefaultAmount = (): void => {
+      const summary = getSummary(monthInput.value);
+      amount.max = String(summary.balance);
+      if (!manuallySetAmount) amount.value = summary.balance > 0 ? String(summary.balance) : '';
+      saveButton.disabled = summary.balance <= 0 || summary.monthlyFee <= 0 || monthInput.value < enrollmentMonth;
+    };
+    monthInput.addEventListener('input', () => {
+      feedback.textContent = '';
+      manuallySetAmount = false;
+      updateSummary();
+      updateDefaultAmount();
+    });
+    amount.addEventListener('input', () => { manuallySetAmount = true; });
+    form.addEventListener('input', () => { hasUnsavedChanges = true; });
+    form.addEventListener('change', () => { hasUnsavedChanges = true; });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      feedback.textContent = '';
+      const summary = getSummary(monthInput.value);
+      const paymentAmount = Number(amount.value);
+      if (paymentAmount > summary.balance) {
+        feedback.textContent = `The payment cannot exceed the remaining ${money.format(summary.balance)} for this month.`;
+        return;
+      }
+      saveButton.disabled = true;
+      const formData = new FormData(form);
+      const body = {
+        feeMonth: monthInput.value,
+        paymentDate: String(formData.get('paymentDate') ?? ''),
+        amount: paymentAmount,
+        method: String(formData.get('method') ?? ''),
+        reference: String(formData.get('reference') ?? ''),
+        note: String(formData.get('note') ?? ''),
+      };
+      try {
+        await api(`/api/admin/students/${encodeURIComponent(student.id)}/fees`, {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        hasUnsavedChanges = false;
+        await showStudentFees(student, 'Fee collection recorded.');
+      } catch (error) {
+        feedback.textContent = error instanceof Error ? error.message : 'Could not record this payment.';
+        saveButton.disabled = false;
+      }
+    });
+
+    const rows = records.map((record) => el('tr', {},
+      el('td', {}, record.feeMonth),
+      el('td', {}, record.paymentDate),
+      el('td', {}, ({
+        cash: 'Cash',
+        upi: 'UPI',
+        bank_transfer: 'Bank transfer',
+        cheque: 'Cheque',
+        other: 'Other',
+      })[record.method]),
+      el('td', {}, money.format(record.amount)),
+      el('td', {}, record.reference || '—'),
+      el('td', { class: 'message-cell' }, record.note || '—'),
+    ));
+
+    const back = el('button', { class: 'wp-back-button', type: 'button' }, '← Student records');
+    back.addEventListener('click', () => navigate(() => { void showStudents(); }));
+
+    const content = el('section', { class: 'wp-students-page wp-student-fees-page' },
+      ...(notice ? [el('p', { class: 'wp-notice is-success', role: 'status' }, notice)] : []),
+      el('div', { class: 'wp-editor-toolbar' },
+        back,
+        el('span', { class: 'wp-status-pill' }, `${student.classLevel} · ${student.board} · ${student.courseType}`),
+      ),
+      el('div', { class: 'wp-fee-student-heading' },
+        el('div', {},
+          el('h2', {}, student.studentName),
+          el('p', {}, `${student.guardianName} · ${student.guardianPhone}`),
+        ),
+        el('span', { class: 'wp-monthly-fee' }, profileMonthlyFee > 0 ? `Monthly course fee ${money.format(profileMonthlyFee)}` : 'Monthly course fee not set'),
+      ),
+      ...(profileMonthlyFee > 0 ? [] : [el('p', { class: 'wp-notice is-warning' }, 'Set a valid monthly fee in the student profile before recording payments.')]),
+      el('section', { class: 'wp-fee-summary-card' },
+        el('div', { class: 'wp-fee-summary-title' },
+          el('h2', {}, 'Monthly payment status'),
+          el('label', {}, 'Select month', monthInput),
+        ),
+        el('div', { class: 'wp-fee-summary-grid' },
+          el('div', { class: 'wp-fee-stat' }, el('span', {}, 'Monthly fee'), monthlyFeeValue),
+          el('div', { class: 'wp-fee-stat' }, el('span', {}, 'Collected'), collectedValue),
+          el('div', { class: 'wp-fee-stat' }, el('span', {}, 'Balance due'), balanceValue),
+          el('div', { class: 'wp-fee-stat' }, el('span', {}, 'Status'), statusValue),
+        ),
+      ),
+      el('div', { class: 'wp-fee-content-grid' },
+        el('div', { class: 'wp-student-form-card' }, form),
+        el('section', { class: 'wp-fee-history-card' },
+          el('div', { class: 'wp-section-heading' },
+            el('div', {},
+              el('h2', {}, 'Collection history'),
+              el('p', {}, 'Each payment is saved as a separate record.'),
+            ),
+          ),
+          ...(response.truncated ? [el('p', { class: 'wp-notice is-warning' }, 'Showing the 1,000 most recent collections for this student.')] : []),
+          el('div', { class: 'wp-table-wrap' },
+            el('table', { class: 'wp-table wp-fee-table' },
+              el('thead', {}, el('tr', {},
+                ...['Fee month', 'Paid on', 'Method', 'Amount', 'Reference', 'Note'].map((label) => el('th', {}, label)),
+              )),
+              el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '6' }, 'No payments have been recorded yet.'))])),
+            ),
+          ),
+        ),
+      ),
+    );
+    adminShell('students', 'Student fees', 'Record collections and review month-by-month payment history.', content);
+    updateSummary();
+    updateDefaultAmount();
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes('log in')) {
+      showLogin();
+      return;
+    }
+    adminShell('students', 'Student fees', 'Record collections and review month-by-month payment history.', el('div', { class: 'wp-empty-state' }, 'Could not load fee collections.'));
+    showLoadError(error);
+  }
+}
+
+function exportTeachers(records: TeacherRecord[]): void {
+  const rows = [
+    ['Teacher name', 'Phone', 'Email', 'Subjects', 'Classes/boards', 'Qualification', 'Joining date', 'Status', 'Address', 'Monthly salary (INR)'],
+    ...records.map((record) => [
+      record.teacherName,
+      record.phone,
+      record.email,
+      record.subjects,
+      record.classesBoards,
+      record.qualification,
+      record.joiningDate,
+      record.status,
+      record.address,
+      record.monthlySalary ?? '',
+    ]),
+  ].map((row) => row.map(csvCell).join(','));
+  const blob = new Blob([`\uFEFF${rows.join('\r\n')}`], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = el('a', { href: url, download: `ydk-teachers-${localDateInputValue()}.csv` });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function showTeacherForm(teacher?: TeacherRecord): void {
+  const defaults = {
+    teacherName: '',
+    phone: '',
+    email: '',
+    subjects: '',
+    classesBoards: '',
+    qualification: '',
+    joiningDate: localDateInputValue(),
+    status: 'active',
+    address: '',
+    monthlySalary: '',
+  };
+  const values = teacher
+    ? { ...teacher, monthlySalary: teacher.monthlySalary === null ? '' : String(teacher.monthlySalary) }
+    : defaults;
+  const form = el('form', { class: 'wp-student-form wp-teacher-form' });
+  const textField = (
+    name: string,
+    value: string,
+    attrs: Record<string, string> = {},
+  ): HTMLInputElement => {
+    const input = el('input', { name, ...attrs });
+    input.value = value;
+    return input;
+  };
+  const selectField = (name: string, label: string, choices: string[], value: string): HTMLSelectElement => {
+    const select = el('select', { name, required: '' });
+    choices.forEach((choice) => {
+      const option = el('option', { value: choice }, choice === 'on_leave' ? 'On leave' : choice);
+      option.selected = choice === value;
+      select.append(option);
+    });
+    select.setAttribute('aria-label', label);
+    return select;
+  };
+  const textArea = (name: string, value: string, rows = '3'): HTMLTextAreaElement => {
+    const control = el('textarea', { name, rows, maxlength: '500' });
+    control.value = value;
+    return control;
+  };
+  const field = (label: string, control: HTMLElement): HTMLElement =>
+    el('label', { class: 'wp-student-field' }, label, control);
+
+  const teacherName = textField('teacherName', values.teacherName, { type: 'text', required: '', maxlength: '120', autocomplete: 'off' });
+  const phone = textField('phone', values.phone, { type: 'tel', required: '', maxlength: '16', placeholder: '10-digit mobile number', autocomplete: 'tel' });
+  const email = textField('email', values.email, { type: 'email', maxlength: '254', autocomplete: 'email' });
+  const subjects = textArea('subjects', values.subjects);
+  const classesBoards = textArea('classesBoards', values.classesBoards);
+  const qualification = textArea('qualification', values.qualification);
+  const joiningDate = textField('joiningDate', values.joiningDate, { type: 'date', required: '' });
+  const status = selectField('status', 'Employment status', ['active', 'on_leave', 'inactive'], values.status);
+  const address = textArea('address', values.address);
+  const monthlySalary = textField('monthlySalary', values.monthlySalary, { type: 'number', min: '0', max: '10000000', step: '1', placeholder: 'Optional' });
+  const feedback = el('p', { class: 'wp-student-feedback', role: 'alert', 'aria-live': 'polite' });
+  const saveButton = el('button', { class: 'wp-button is-primary', type: 'submit' }, teacher ? 'Save teacher' : 'Add teacher');
+  const cancel = el('button', { class: 'wp-button', type: 'button' }, 'Cancel');
+
+  form.append(
+    el('section', { class: 'wp-student-form-section' },
+      el('h2', {}, 'Teacher and contact'),
+      el('div', { class: 'wp-student-fields-grid' },
+        field('Teacher name', teacherName),
+        field('Phone number', phone),
+        field('Email address (optional)', email),
+        field('Home address (optional)', address),
+      ),
+    ),
+    el('section', { class: 'wp-student-form-section' },
+      el('h2', {}, 'Teaching profile'),
+      el('div', { class: 'wp-student-fields-grid' },
+        field('Subjects taught (separate with commas)', subjects),
+        field('Classes and boards (separate with commas)', classesBoards),
+        field('Qualifications (optional)', qualification),
+      ),
+    ),
+    el('section', { class: 'wp-student-form-section' },
+      el('h2', {}, 'Employment and pay'),
+      el('div', { class: 'wp-student-fields-grid' },
+        field('Joining date', joiningDate),
+        field('Employment status', status),
+        field('Monthly salary in INR (optional)', monthlySalary),
+      ),
+      el('p', { class: 'wp-field-help' }, 'Salary is stored as a private monthly amount, not as payroll or payment history.'),
+    ),
+    el('div', { class: 'wp-student-form-actions' }, feedback, cancel, saveButton),
+  );
+  form.addEventListener('input', () => { hasUnsavedChanges = true; });
+  cancel.addEventListener('click', () => navigate(() => { void showTeachers(); }));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    feedback.textContent = '';
+    saveButton.disabled = true;
+    const formData = new FormData(form);
+    const salaryValue = String(formData.get('monthlySalary') ?? '').trim();
+    const body = {
+      teacherName: String(formData.get('teacherName') ?? ''),
+      phone: String(formData.get('phone') ?? ''),
+      email: String(formData.get('email') ?? ''),
+      subjects: String(formData.get('subjects') ?? ''),
+      classesBoards: String(formData.get('classesBoards') ?? ''),
+      qualification: String(formData.get('qualification') ?? ''),
+      joiningDate: String(formData.get('joiningDate') ?? ''),
+      status: String(formData.get('status') ?? ''),
+      address: String(formData.get('address') ?? ''),
+      monthlySalary: salaryValue ? Number(salaryValue) : null,
+    };
+    try {
+      await api(`/api/admin/teachers${teacher ? `/${encodeURIComponent(teacher.id)}` : ''}`, {
+        method: teacher ? 'PUT' : 'POST',
+        body: JSON.stringify(body),
+      });
+      hasUnsavedChanges = false;
+      await showTeachers(teacher ? 'Teacher record updated.' : 'Teacher record added.');
+    } catch (error) {
+      feedback.textContent = error instanceof Error ? error.message : 'Could not save this teacher record.';
+    } finally {
+      saveButton.disabled = false;
+    }
+  });
+
+  const content = el('section', { class: 'wp-student-form-card' }, form);
+  adminShell(
+    'teachers',
+    teacher ? 'Edit teacher' : 'Add teacher',
+    'Teacher contact, employment, and salary details are visible only in this admin portal.',
+    content,
+  );
+}
+
+async function showTeachers(notice?: string): Promise<void> {
+  try {
+    const response = await api<ListResponse<TeacherRecord>>('/api/admin/teachers');
+    let records = response.items;
+    const search = el('input', { type: 'search', placeholder: 'Search name, phone, email, or subject', 'aria-label': 'Search teacher records' });
+    const statusFilter = el('select', { 'aria-label': 'Filter teachers by employment status' },
+      el('option', { value: '' }, 'All statuses'),
+      el('option', { value: 'active' }, 'Active'),
+      el('option', { value: 'on_leave' }, 'On leave'),
+      el('option', { value: 'inactive' }, 'Inactive'),
+    );
+    const tableBody = el('tbody');
+    const count = el('span', { class: 'wp-list-count' });
+    const exportButton = el('button', { class: 'wp-button', type: 'button' }, 'Export CSV');
+    const addButton = el('button', { class: 'wp-button is-primary', type: 'button' }, 'Add teacher');
+    const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+
+    const filteredRecords = (): TeacherRecord[] => {
+      const query = search.value.trim().toLocaleLowerCase();
+      return records.filter((record) => {
+        const searchable = `${record.teacherName} ${record.phone} ${record.email} ${record.subjects} ${record.classesBoards}`.toLocaleLowerCase();
+        return (!query || searchable.includes(query))
+          && (!statusFilter.value || record.status === statusFilter.value);
+      });
+    };
+
+    const renderRows = (): void => {
+      const visible = filteredRecords();
+      count.textContent = `${visible.length} of ${records.length} teachers`;
+      exportButton.disabled = visible.length === 0;
+      const rows = visible.map((record) => {
+        const edit = el('button', { class: 'wp-table-action', type: 'button' }, 'Edit');
+        edit.addEventListener('click', () => navigate(() => showTeacherForm(record)));
+        const remove = el('button', { class: 'wp-table-action is-danger', type: 'button' }, 'Delete');
+        remove.addEventListener('click', async () => {
+          if (!window.confirm(`Permanently delete the record for ${record.teacherName}? This cannot be undone.`)) return;
+          remove.disabled = true;
+          try {
+            await api(`/api/admin/teachers/${encodeURIComponent(record.id)}`, { method: 'DELETE' });
+            records = records.filter((candidate) => candidate.id !== record.id);
+            renderRows();
+          } catch (error) {
+            remove.disabled = false;
+            showLoadError(error);
+          }
+        });
+        const displayStatus = record.status === 'on_leave' ? 'On leave' : record.status;
+        const statusBadge = el('span', { class: `wp-student-status is-${record.status}` }, displayStatus);
+        return el('tr', {},
+          el('td', {},
+            el('strong', { class: 'wp-student-name' }, record.teacherName),
+            el('span', { class: 'wp-student-subline' }, record.phone),
+            el('span', { class: 'wp-student-subline' }, record.email || 'Email not added'),
+          ),
+          el('td', {},
+            record.subjects,
+            el('span', { class: 'wp-student-subline' }, record.classesBoards),
+          ),
+          el('td', {}, record.qualification || '—'),
+          el('td', {}, record.joiningDate),
+          el('td', {}, record.monthlySalary === null ? 'Not added' : money.format(record.monthlySalary)),
+          el('td', {}, statusBadge),
+          el('td', { class: 'wp-student-actions' }, edit, remove),
+        );
+      });
+      tableBody.replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '7', class: 'wp-student-empty' }, 'No teacher records match these filters.'))]));
+    };
+
+    search.addEventListener('input', renderRows);
+    statusFilter.addEventListener('change', renderRows);
+    addButton.addEventListener('click', () => navigate(() => showTeacherForm()));
+    exportButton.addEventListener('click', () => {
+      const visible = filteredRecords();
+      if (!visible.length || !window.confirm('Export the filtered teacher records, including contact and salary details? Keep the CSV secure.')) return;
+      exportTeachers(visible);
+    });
+
+    const content = el('section', { class: 'wp-students-page' },
+      ...(notice ? [el('p', { class: 'wp-notice is-success', role: 'status' }, notice)] : []),
+      el('div', { class: 'wp-students-toolbar' },
+        el('div', { class: 'wp-teachers-toolbar-main' }, search, statusFilter),
+        el('div', { class: 'wp-students-toolbar-actions' }, count, exportButton, addButton),
+      ),
+      ...(response.truncated ? [el('p', { class: 'wp-notice is-warning' }, 'Showing the 1,000 most recently added records. Refine the filters or contact your administrator if you need more records.')] : []),
+      el('div', { class: 'wp-table-wrap' },
+        el('table', { class: 'wp-table wp-student-table' },
+          el('thead', {}, el('tr', {},
+            ...['Teacher / contact', 'Teaching', 'Qualification', 'Joined', 'Monthly salary', 'Status', 'Actions'].map((label) => el('th', {}, label)),
+          )),
+          tableBody,
+        ),
+      ),
+    );
+    adminShell('teachers', 'Teacher records', 'Private teacher contact, employment, and salary information.', content);
+    renderRows();
+  } catch (error) {
+    if (error instanceof Error && error.message.toLowerCase().includes('log in')) {
+      showLogin();
+      return;
+    }
+    adminShell('teachers', 'Teacher records', 'Private teacher contact, employment, and salary information.', el('div', { class: 'wp-empty-state' }, 'Could not load teacher records.'));
+    showLoadError(error);
+  }
 }
 
 function time(value: string): string {
