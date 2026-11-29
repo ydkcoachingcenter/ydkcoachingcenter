@@ -218,7 +218,7 @@ interface SitePage {
   description: string;
 }
 
-type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'branches' | 'staff' | 'students' | 'teachers' | 'inquiries' | 'reviews';
+type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'branches' | 'staff' | 'admissions' | 'students' | 'teachers' | 'inquiries' | 'reviews';
 
 const root = document.querySelector<HTMLElement>('#app');
 const ADMIN_EMAIL = 'ydkcoachingcenter@gmail.com';
@@ -547,6 +547,7 @@ function adminShell(
     { id: 'settings', label: 'Shared content' },
     { id: 'branches', label: 'Branches' },
     { id: 'staff', label: 'Staff accounts' },
+    { id: 'admissions', label: 'Admissions' },
     { id: 'students', label: 'Students' },
     { id: 'teachers', label: 'Teachers' },
     { id: 'inquiries', label: 'Enquiries' },
@@ -555,7 +556,7 @@ function adminShell(
 
   const nav = el('nav', { class: 'wp-sidebar', 'aria-label': 'Admin navigation' });
   const visibleNavItems = currentSession?.role === 'branch_manager'
-    ? navItems.filter(({ id }) => ['dashboard', 'students', 'teachers', 'inquiries'].includes(id))
+    ? navItems.filter(({ id }) => ['dashboard', 'admissions', 'students', 'teachers', 'inquiries'].includes(id))
     : navItems;
   visibleNavItems.forEach(({ id, label }) => {
     const item = el(
@@ -575,6 +576,7 @@ function adminShell(
         settings: () => { void showSharedContent(); },
         branches: () => { void showBranches(); },
         staff: () => { void showStaff(); },
+        admissions: () => showAdmissionForm(),
         students: () => { void showStudents(); },
         teachers: () => { void showTeachers(); },
         inquiries: () => { void showInquiries(); },
@@ -1390,7 +1392,11 @@ function exportStudents(records: StudentRecord[]): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function showStudentForm(student?: StudentRecord, inquiry?: Inquiry): void {
+function showAdmissionForm(): void {
+  showStudentForm(undefined, undefined, true);
+}
+
+function showStudentForm(student?: StudentRecord, inquiry?: Inquiry, admission = false): void {
   const defaults = {
     branchId: branchCache.find((branch) => branch.status === 'active')?.id ?? 'head-institute',
     studentName: '',
@@ -1469,7 +1475,9 @@ function showStudentForm(student?: StudentRecord, inquiry?: Inquiry): void {
   const address = el('textarea', { name: 'address', rows: '3', maxlength: '500', placeholder: 'Optional; store only if needed.' });
   address.value = values.address;
   const feedback = el('p', { class: 'wp-student-feedback', role: 'alert', 'aria-live': 'polite' });
-  const saveButton = el('button', { class: 'wp-button is-primary', type: 'submit' }, student ? 'Save student' : inquiry ? 'Enroll student' : 'Add student');
+  const saveButton = el('button', { class: 'wp-button is-primary', type: 'submit' },
+    student ? 'Save student' : inquiry ? 'Enroll student' : admission ? 'Admit student' : 'Add student',
+  );
   const cancel = el('button', { class: 'wp-button', type: 'button' }, 'Cancel');
 
   form.append(
@@ -1538,7 +1546,13 @@ function showStudentForm(student?: StudentRecord, inquiry?: Inquiry): void {
         body: JSON.stringify(body),
       });
       hasUnsavedChanges = false;
-      await showStudents(student ? 'Student record updated.' : inquiry ? 'Enquiry enrolled as a student.' : 'Student record added.');
+      await showStudents(student
+        ? 'Student record updated.'
+        : inquiry
+          ? 'Enquiry enrolled as a student.'
+          : admission
+            ? 'Student admitted successfully.'
+            : 'Student record added.');
     } catch (error) {
       feedback.textContent = error instanceof Error ? error.message : 'Could not save this student record.';
     } finally {
@@ -1548,9 +1562,11 @@ function showStudentForm(student?: StudentRecord, inquiry?: Inquiry): void {
 
   const content = el('section', { class: 'wp-student-form-card' }, form);
   adminShell(
-    'students',
-    student ? 'Edit student' : 'Add student',
-    'Student records are private and visible only in this admin portal.',
+    admission ? 'admissions' : 'students',
+    student ? 'Edit student' : inquiry ? 'Enroll student' : admission ? 'Admission form' : 'Add student',
+    admission
+      ? 'Enter the student and guardian details, select the branch and course, and record the agreed monthly fee.'
+      : 'Student records are private and visible only in this admin portal.',
     content,
   );
 }
@@ -1587,7 +1603,7 @@ async function showStudents(notice?: string): Promise<void> {
     const tableBody = el('tbody');
     const count = el('span', { class: 'wp-list-count' });
     const exportButton = el('button', { class: 'wp-button', type: 'button' }, 'Export CSV');
-    const addButton = el('button', { class: 'wp-button is-primary', type: 'button' }, 'Add student');
+    const addButton = el('button', { class: 'wp-button is-primary', type: 'button' }, 'New admission');
     const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
 
     const filteredRecords = (): StudentRecord[] => {
@@ -1652,7 +1668,7 @@ async function showStudents(notice?: string): Promise<void> {
       control.addEventListener('input', renderRows);
       control.addEventListener('change', renderRows);
     });
-    addButton.addEventListener('click', () => navigate(() => showStudentForm()));
+    addButton.addEventListener('click', () => navigate(() => showAdmissionForm()));
     exportButton.addEventListener('click', () => {
       const visible = filteredRecords();
       if (!visible.length || !window.confirm('Export the filtered student records, including personal and fee details? Keep the CSV secure.')) return;
