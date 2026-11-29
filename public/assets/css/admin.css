@@ -158,6 +158,7 @@ a { color: inherit; }
 .wp-dashboard-card-heading h3 { margin: 0 0 4px; color: #334967; font-size: .95rem; }
 .wp-dashboard-card-heading p { margin: 0; color: #7a879d; font-size: .76rem; line-height: 1.4; }
 .wp-dashboard-table { min-width: 420px; }
+.wp-dashboard-cell-label { display: none; }
 .wp-dashboard-amount { color: #286648; font-weight: 750; white-space: nowrap; }
 .wp-dashboard-amount.is-due { color: #9c4a4e; }
 .wp-dashboard-quick-links { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
@@ -426,7 +427,7 @@ a { color: inherit; }
   .wp-dashboard-table tbody { display: grid; gap: 8px; }
   .wp-dashboard-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 11px; border: 1px solid #e1e6ef; border-radius: 9px; background: #fff; }
   .wp-dashboard-table td { display: flex; min-width: 0; flex-direction: column; gap: 3px; padding: 0; border: 0; font-size: .78rem; overflow-wrap: anywhere; }
-  .wp-dashboard-cell-label { color: #7a879d; font-size: .66rem; font-weight: 700; }
+  .wp-dashboard-cell-label { display: block; color: #7a879d; font-size: .66rem; font-weight: 700; }
   .wp-dashboard-table td:first-child { grid-column: 1 / -1; padding-bottom: 7px; border-bottom: 1px solid #edf0f5; }
   .wp-dashboard-table td[colspan] { grid-column: 1 / -1; display: block; padding: 8px; border: 0; text-align: center; }
   .wp-dashboard-quick-links { display: grid; grid-template-columns: minmax(0, 1fr); }
