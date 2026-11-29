@@ -313,7 +313,7 @@ async function ensureDefaultBranches(): Promise<void> {
         updatedAt: now,
       } satisfies Omit<BranchRecord, 'id'>);
     }
-    if (!subSnapshot.exists) {
+    if (!headSnapshot.exists && !subSnapshot.exists) {
       transaction.create(subReference, {
         name: 'Sub Branch',
         type: 'sub',
@@ -408,6 +408,47 @@ adminRouter.put('/branches/:id', preventAdminDataCaching, requireAdmin, async (r
   } catch (error) {
     console.error('Could not update institute branch:', error);
     res.status(500).json({ success: false, message: 'Could not update the branch.' });
+  }
+});
+
+adminRouter.delete('/branches/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  if (!id.success) {
+    res.status(422).json({ success: false, message: 'Invalid branch record.' });
+    return;
+  }
+  try {
+    await ensureDefaultBranches();
+    const database = getDb();
+    const reference = database.collection(config.branchCollection).doc(id.data);
+    const existing = await reference.get();
+    if (!existing.exists) {
+      res.status(404).json({ success: false, message: 'Branch not found.' });
+      return;
+    }
+    if (existing.data()?.['type'] !== 'sub') {
+      res.status(422).json({ success: false, message: 'Only sub-branches can be deleted.' });
+      return;
+    }
+    const [students, teachers, feeHistory, salaryHistory, staff] = await Promise.all([
+      database.collection(config.studentCollection).where('branchId', '==', id.data).limit(1).get(),
+      database.collection(config.teacherCollection).where('branchId', '==', id.data).limit(1).get(),
+      database.collection(config.studentFeeCollection).where('branchId', '==', id.data).limit(1).get(),
+      database.collection(config.teacherSalaryCollection).where('branchId', '==', id.data).limit(1).get(),
+      database.collection(config.staffAccountCollection).where('branchId', '==', id.data).limit(1).get(),
+    ]);
+    if ([students, teachers, feeHistory, salaryHistory, staff].some((snapshot) => !snapshot.empty)) {
+      res.status(409).json({
+        success: false,
+        message: 'This branch has linked students, teachers, fee or salary history, or manager accounts. Remove those links or mark the branch inactive instead.',
+      });
+      return;
+    }
+    await reference.delete();
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Could not delete institute branch:', error);
+    res.status(500).json({ success: false, message: 'Could not delete the branch.' });
   }
 });
 
@@ -537,6 +578,36 @@ adminRouter.put('/staff/:id', preventAdminDataCaching, requireAdmin, async (req,
   } catch (error) {
     console.error('Could not update branch manager account:', error);
     res.status(500).json({ success: false, message: 'Could not update this branch manager account.' });
+  }
+});
+
+adminRouter.delete('/staff/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  if (!id.success) {
+    res.status(422).json({ success: false, message: 'Invalid branch manager account.' });
+    return;
+  }
+  try {
+    const reference = getDb().collection(config.staffAccountCollection).doc(id.data);
+    const existing = await reference.get();
+    if (!existing.exists) {
+      res.status(404).json({ success: false, message: 'Branch manager account not found.' });
+      return;
+    }
+    try {
+      await getFirebaseAuth().deleteUser(id.data);
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error
+        && typeof error.code === 'string'
+        ? error.code
+        : '';
+      if (code !== 'auth/user-not-found') throw error;
+    }
+    await reference.delete();
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Could not delete branch manager account:', error);
+    res.status(500).json({ success: false, message: 'Could not delete this branch manager account.' });
   }
 });
 

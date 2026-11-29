@@ -645,13 +645,28 @@ async function showDashboard(month = localDateInputValue().slice(0, 7), branchId
     ...summary.branches.map((branch) => el('option', { value: branch.id }, branch.name)),
   );
   branchFilter.value = summary.branchId;
-  const table = (headers: string[], rows: HTMLTableRowElement[], emptyMessage: string): HTMLElement =>
-    el('div', { class: 'wp-table-wrap' },
-      el('table', { class: 'wp-table wp-dashboard-table' },
-        el('thead', {}, el('tr', {}, ...headers.map((header) => el('th', {}, header)))),
-        el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: String(headers.length) }, emptyMessage))])),
+  const table = (headers: string[], rows: HTMLTableRowElement[], emptyMessage: string): HTMLElement => {
+    const displayedRows = rows.length
+      ? rows
+      : [el('tr', {}, el('td', { colspan: String(headers.length) }, emptyMessage))];
+    displayedRows.forEach((row) => {
+      row.setAttribute('role', 'row');
+      Array.from(row.cells).forEach((cell, index) => {
+        cell.setAttribute('role', 'cell');
+        if (rows.length && headers[index]) {
+          cell.prepend(el('span', { class: 'wp-dashboard-cell-label', 'aria-hidden': 'true' }, headers[index] ?? ''));
+        }
+      });
+    });
+    return el('div', { class: 'wp-table-wrap wp-dashboard-table-wrap' },
+      el('table', { class: 'wp-table wp-dashboard-table', role: 'table' },
+        el('thead', { role: 'rowgroup' },
+          el('tr', { role: 'row' }, ...headers.map((header) => el('th', { role: 'columnheader' }, header))),
+        ),
+        el('tbody', { role: 'rowgroup' }, ...displayedRows),
       ),
     );
+  };
   const studentDues = summary.fees.dueStudents.map((student) => el('tr', {},
     el('td', {}, el('strong', { class: 'wp-student-name' }, student.studentName), el('span', { class: 'wp-student-subline' }, `${student.classLevel} · ${student.board}`)),
     el('td', {}, branchName(student.branchId)),
@@ -735,6 +750,22 @@ async function showBranches(notice?: string): Promise<void> {
     const cards = branches.map((branch) => {
       const edit = el('button', { class: 'wp-button', type: 'button' }, 'Edit branch');
       edit.addEventListener('click', () => navigate(() => showBranchForm(branch)));
+      const actions = [edit];
+      if (branch.type === 'sub') {
+        const remove = el('button', { class: 'wp-button is-danger', type: 'button' }, 'Delete branch');
+        remove.addEventListener('click', async () => {
+          if (!window.confirm(`Permanently delete "${branch.name}"? Branches with students, teachers, fee or salary history, or manager accounts cannot be deleted.`)) return;
+          remove.disabled = true;
+          try {
+            await api(`/api/admin/branches/${encodeURIComponent(branch.id)}`, { method: 'DELETE' });
+            await showBranches('Sub-branch deleted.');
+          } catch (error) {
+            remove.disabled = false;
+            showLoadError(error);
+          }
+        });
+        actions.push(remove);
+      }
       return el('article', { class: 'wp-branch-card' },
         el('div', { class: 'wp-branch-card-heading' },
           el('div', {},
@@ -748,7 +779,7 @@ async function showBranches(notice?: string): Promise<void> {
           el('div', {}, el('dt', {}, 'Phone'), el('dd', {}, branch.phone || 'Not added')),
           el('div', {}, el('dt', {}, 'Email'), el('dd', {}, branch.email || 'Not added')),
         ),
-        edit,
+        el('div', { class: 'wp-branch-actions' }, ...actions),
       );
     });
     const content = el('section', { class: 'wp-branch-page' },
@@ -856,11 +887,23 @@ async function showStaff(notice?: string): Promise<void> {
     const rows = response.items.map((account) => {
       const edit = el('button', { class: 'wp-table-action', type: 'button' }, 'Manage');
       edit.addEventListener('click', () => navigate(() => { void showStaffForm(branches, account); }));
+      const remove = el('button', { class: 'wp-table-action is-danger', type: 'button' }, 'Delete');
+      remove.addEventListener('click', async () => {
+        if (!window.confirm(`Permanently delete the branch manager account for ${account.email}? They will lose portal access immediately.`)) return;
+        remove.disabled = true;
+        try {
+          await api(`/api/admin/staff/${encodeURIComponent(account.id)}`, { method: 'DELETE' });
+          await showStaff('Branch manager account deleted.');
+        } catch (error) {
+          remove.disabled = false;
+          showLoadError(error);
+        }
+      });
       return el('tr', {},
         el('td', {}, account.email),
         el('td', {}, branchName(account.branchId)),
         el('td', {}, el('span', { class: `wp-student-status is-${account.status}` }, account.status)),
-        el('td', { class: 'wp-student-actions' }, edit),
+        el('td', { class: 'wp-student-actions' }, edit, remove),
       );
     });
     const content = el('section', { class: 'wp-students-page' },
@@ -868,7 +911,7 @@ async function showStaff(notice?: string): Promise<void> {
       el('div', { class: 'wp-list-intro' },
         el('div', {},
           el('h2', {}, 'Branch manager accounts'),
-          el('p', {}, 'Each manager can access only their assigned branch. Deactivate accounts to revoke access.'),
+          el('p', {}, 'Each manager can access only their assigned branch. Deactivate accounts to revoke access or delete an account permanently.'),
         ),
         addButton,
       ),
