@@ -311,7 +311,7 @@ export const DEFAULT_SITE_CONTENT: Record<string, string> = {
   'programs.commerceSubjects': 'Accountancy, Business Studies, Economics, Mathematics, Computer Application and English.',
   'programs.commerceFoot': 'Board exams · CA Foundation · CUET preparation',
   'programs.artsTitle': 'Explore ideas. Build your perspective.',
-  'programs.artsSubjects': 'History, Political Science, Geography, Sociology, Philosophy, Education, English and Bengali.',
+  'programs.artsSubjects': 'History, Political Science, Geography, Sociology, Philosophy, Education, English and Hindi.',
   'programs.artsFoot': 'Board exams · CUET preparation',
   'programs.crashTitle': 'Take a closer look at our crash courses.',
   'programs.crashText': 'Choose a regular Crash Course or discover the Winter Crash Course.',
