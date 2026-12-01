@@ -86,7 +86,6 @@ if (form) {
     if (!(d['studentName'] ?? '').trim()) bad.push('studentName');
     if (!/^[6-9]\d{9}$/.test((d['phone'] ?? '').replace(/\D/g, '').slice(-10))) bad.push('phone');
     if (!d['classLevel']) bad.push('classLevel');
-    if (d['email'] && !/^\S+@\S+\.\S+$/.test(d['email'])) bad.push('email');
     if (bad.length) {
       const fields = bad.map((n) => form.elements.namedItem(n) as HTMLElement);
       fields.forEach((f) => f.classList.add('err'));
