@@ -14,6 +14,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function normalizeSiteContentValue(key: string, value: string): string {
   const normalized = value.replace(/\barts\b/gi, (match) => match === 'ARTS' ? 'HUMANITIES' : 'Humanities');
+  if (key === 'home.reviewsEyebrow' && normalized === 'Student & parent voices') {
+    return 'Student, parent & teacher voices';
+  }
+  if (key === 'home.reviewsIntro' && normalized === 'Students and parents can share their experience. Approved reviews show only the reviewer’s first name and role.') {
+    return 'Students, parents, and teachers can share their experience. Approved reviews show only the reviewer’s first name and role.';
+  }
   if (key === 'crash.heroTitle1') return normalized.replace(/\s+of\s*$/i, '').trimEnd();
   if (key === 'crash.heroTitle2') {
     return normalized.replace(/^\s*of\b\s*/i, '').replace(/[.!?]+$/, '').trim();

@@ -1,5 +1,5 @@
 interface ApiReply { success: boolean; message?: string }
-interface PublicReview { firstName: string; reviewerType: 'Student' | 'Parent'; rating: number; reviewText: string; createdAt: string }
+interface PublicReview { firstName: string; reviewerType: 'Student' | 'Parent' | 'Teacher'; rating: number; reviewText: string; createdAt: string }
 
 const isStringRecord = (value: unknown): value is Record<string, string> =>
   typeof value === 'object' && value !== null && Object.values(value).every((item) => typeof item === 'string');
@@ -214,7 +214,7 @@ if (reviewForm) {
     const consent = reviewForm.elements.namedItem('consent');
     const invalid: string[] = [];
     if (!firstName) invalid.push('firstName');
-    if (reviewerType !== 'Student' && reviewerType !== 'Parent') invalid.push('reviewerType');
+    if (reviewerType !== 'Student' && reviewerType !== 'Parent' && reviewerType !== 'Teacher') invalid.push('reviewerType');
     if (reviewText.length < 10 || reviewText.length > 800) invalid.push('reviewText');
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) invalid.push('rating');
     const fields = invalid.map((name) => reviewForm.elements.namedItem(name) as HTMLElement);

@@ -193,9 +193,10 @@ button, input, select, textarea { font: inherit; }
 .home-cta h2 { margin-top: 12px; color: var(--white); font-size: clamp(1.8rem, 3.5vw, 2.8rem); letter-spacing: -.04em; }
 
 .story-section { padding: 78px 0; background: var(--paper); }
-.story-grid { display: grid; grid-template-columns: .75fr 1.25fr; align-items: start; gap: clamp(36px, 6vw, 80px); }
+.story-grid { display: grid; grid-template-columns: .75fr 1.25fr; align-items: start; gap: clamp(36px, 6vw, 80px); padding: clamp(26px, 5vw, 52px); border: 1px solid rgba(16,29,59,.08); border-left: 5px solid var(--gold); border-radius: 16px; background: var(--white); box-shadow: 0 16px 38px rgba(16,29,59,.07); }
 .story-heading h2 { margin-top: 15px; color: var(--navy); font-size: clamp(2rem, 4vw, 3.15rem); letter-spacing: -.045em; }
 .story-copy { color: #586277; font-size: 1rem; line-height: 1.8; white-space: pre-line; }
+.story-content .button { margin-top: 24px; }
 
 .approach-section { padding: 90px 0; background: var(--navy); color: var(--white); }
 .approach-grid { display: grid; grid-template-columns: .9fr 1.1fr; gap: clamp(44px, 8vw, 105px); align-items: center; }
