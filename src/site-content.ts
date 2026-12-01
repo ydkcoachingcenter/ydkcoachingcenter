@@ -316,7 +316,7 @@ export const DEFAULT_SITE_CONTENT: Record<string, string> = {
   'programs.ctaTitle': 'Ask us about current batches.',
   'crash.heroEyebrow': 'Focused learning, fresh momentum',
   'crash.heroTitle1': 'Make a season',
-  'crash.heroTitle2': 'of real progress.',
+  'crash.heroTitle2': 'real progress',
   'crash.heroText': 'Choose a focused Crash Course or explore our seasonal Winter Crash Course. Both are designed for students who want dedicated time for learning and revision.',
   'crash.heroNote': 'For State Board (WBSCE), CBSE and ICSE students. Ask us about current subjects and batches.',
   'crash.posterTitle1': 'Winter',

@@ -12,8 +12,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function normalizeStreamNaming(value: string): string {
-  return value.replace(/\barts\b/gi, (match) => match === 'ARTS' ? 'HUMANITIES' : 'Humanities');
+function normalizeSiteContentValue(key: string, value: string): string {
+  const normalized = value.replace(/\barts\b/gi, (match) => match === 'ARTS' ? 'HUMANITIES' : 'Humanities');
+  if (key === 'crash.heroTitle1') return normalized.replace(/\s+of\s*$/i, '').trimEnd();
+  if (key === 'crash.heroTitle2') {
+    return normalized.replace(/^\s*of\b\s*/i, '').replace(/[.!?]+$/, '').trim();
+  }
+  return normalized;
 }
 
 export async function readSiteContent(): Promise<Record<string, string>> {
@@ -30,7 +35,7 @@ export async function readSiteContent(): Promise<Record<string, string>> {
     if (isRecord(stored)) {
       for (const { key } of SITE_CONTENT_FIELDS) {
         const value = stored[key];
-        if (typeof value === 'string') values[key] = normalizeStreamNaming(value);
+        if (typeof value === 'string') values[key] = normalizeSiteContentValue(key, value);
       }
     }
     if (generation === cacheGeneration) {
@@ -48,7 +53,7 @@ export async function readSiteContent(): Promise<Record<string, string>> {
 
 export async function saveSiteContent(values: Record<string, string>): Promise<void> {
   const normalizedValues = Object.fromEntries(
-    Object.entries(values).map(([key, value]) => [key, normalizeStreamNaming(value)]),
+    Object.entries(values).map(([key, value]) => [key, normalizeSiteContentValue(key, value)]),
   );
   await getDb().collection(config.contentCollection).doc('public').set({
     values: normalizedValues,
