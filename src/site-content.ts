@@ -208,7 +208,7 @@ export const DEFAULT_SITE_CONTENT: Record<string, string> = {
   'home.heroTitleEnd': 'tomorrow.',
   'home.heroLead': 'Thoughtful, subject-focused coaching for students from Class 1 to 12 — with clear explanations, steady practice and room to ask questions.',
   'home.heroProof': '100% offline classroom coaching in Siliguri',
-  'home.heroPrimary': 'Enquire about a class',
+  'home.heroPrimary': 'Enquire',
   'home.heroSecondary': 'Explore programs',
   'home.heroNoteStart': 'Every learner has a different starting point.',
   'home.heroNoteEnd': 'Let’s find yours.',

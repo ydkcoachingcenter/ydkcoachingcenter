@@ -20,6 +20,7 @@ function normalizeSiteContentValue(key: string, value: string): string {
   if (key === 'home.reviewsIntro' && normalized === 'Students and parents can share their experience. Approved reviews show only the reviewer’s first name and role.') {
     return 'Students, parents, and teachers can share their experience. Approved reviews show only the reviewer’s first name and role.';
   }
+  if (key === 'home.heroPrimary' && normalized === 'Enquire about a class') return 'Enquire';
   if (key === 'crash.heroTitle1') return normalized.replace(/\s+of\s*$/i, '').trimEnd();
   if (key === 'crash.heroTitle2') {
     return normalized.replace(/^\s*of\b\s*/i, '').replace(/[.!?]+$/, '').trim();
