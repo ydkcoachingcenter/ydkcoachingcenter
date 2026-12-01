@@ -239,6 +239,24 @@ const applyEditableContent = (values: Record<string, string>): void => {
       ? `tel:+91${value.replace(/\D/g, '').slice(-10)}`
       : `mailto:${value}`;
   });
+  $$<HTMLAnchorElement>('[data-cms-map]').forEach((anchor) => {
+    const key = anchor.dataset['cmsMap'];
+    const address = key ? values[key]?.trim() : undefined;
+    if (!address) {
+      anchor.hidden = true;
+      return;
+    }
+    anchor.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+    anchor.hidden = false;
+  });
+  const teacherQualifications = document.querySelector<HTMLElement>('#teacher-qualifications');
+  if (teacherQualifications) {
+    teacherQualifications.hidden = !(values['about.teacherQualifications'] ?? '').trim();
+  }
+  const offlineProof = document.querySelector<HTMLElement>('.hero-proof');
+  if (offlineProof) {
+    offlineProof.hidden = !(values['home.heroProof'] ?? '').trim();
+  }
 };
 
 window.addEventListener('message', (event: MessageEvent<unknown>) => {

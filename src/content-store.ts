@@ -12,6 +12,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function normalizeStreamNaming(value: string): string {
+  return value.replace(/\barts\b/gi, (match) => match === 'ARTS' ? 'HUMANITIES' : 'Humanities');
+}
+
 export async function readSiteContent(): Promise<Record<string, string>> {
   if (cachedContent && cachedContent.expiresAt > Date.now()) {
     return { ...cachedContent.values };
@@ -26,7 +30,7 @@ export async function readSiteContent(): Promise<Record<string, string>> {
     if (isRecord(stored)) {
       for (const { key } of SITE_CONTENT_FIELDS) {
         const value = stored[key];
-        if (typeof value === 'string') values[key] = value;
+        if (typeof value === 'string') values[key] = normalizeStreamNaming(value);
       }
     }
     if (generation === cacheGeneration) {
@@ -43,11 +47,14 @@ export async function readSiteContent(): Promise<Record<string, string>> {
 }
 
 export async function saveSiteContent(values: Record<string, string>): Promise<void> {
+  const normalizedValues = Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [key, normalizeStreamNaming(value)]),
+  );
   await getDb().collection(config.contentCollection).doc('public').set({
-    values,
+    values: normalizedValues,
     updatedAt: FieldValue.serverTimestamp(),
   });
   cacheGeneration += 1;
-  cachedContent = { values: { ...values }, expiresAt: Date.now() + SITE_CONTENT_CACHE_MS };
+  cachedContent = { values: normalizedValues, expiresAt: Date.now() + SITE_CONTENT_CACHE_MS };
   pendingRead = undefined;
 }

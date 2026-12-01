@@ -17,7 +17,7 @@ const schema = z.object({
   classLevel: z.enum(CLASSES, { errorMap: () => ({ message: 'Select a class.' }) }),
   board: z.enum(BOARDS).default(''),
   courseType: z.enum(COURSE_TYPES).default(''),
-  stream: z.enum(STREAMS).default(''),
+  stream: z.preprocess((value) => value === 'Arts' ? 'Humanities' : value, z.enum(STREAMS).default('')),
   subjects: text(150),
   message: text(600),
   website: z.string().optional(), // honeypot
