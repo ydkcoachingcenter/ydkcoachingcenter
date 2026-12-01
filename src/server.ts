@@ -5,11 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { readSiteContent } from './content-store.js';
+import { logInquiryEmailConfiguration } from './inquiry-notifications.js';
 import { inquiryRouter } from './routes/inquiry.js';
 import { reviewsRouter } from './routes/reviews.js';
 import { adminRouter } from './routes/admin.js';
 
 const app = express();
+logInquiryEmailConfiguration();
 const require = createRequire(import.meta.url);
 const helmet = require('helmet') as (options?: import('helmet').HelmetOptions) => express.RequestHandler;
 const here = path.dirname(fileURLToPath(import.meta.url));

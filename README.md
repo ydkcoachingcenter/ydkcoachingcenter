@@ -15,6 +15,15 @@ Multi-page coaching-center website with an Express/TypeScript API, Firebase Fire
 
 The portal sends password-reset emails through Firebase Authentication’s password recovery flow. Add the deployed site domain under Firebase Authentication’s authorized domains if required by the Firebase action-link configuration.
 
+## New-enquiry notifications
+
+After an enquiry is saved to Firestore, the server can send an email alert through Resend. Alerts go to `ydkcoachingcenter@gmail.com` and include the student's name, phone, class, and course; they do not include the enquiry message. A notification delivery failure is written to the server logs and does not discard an enquiry already saved.
+
+1. Create a Resend account and add `ydkcoachingcenter.com` as a sending domain.
+2. Add the DNS records Resend provides at your domain registrar, then verify the domain.
+3. Create a Resend API key. Set `RESEND_API_KEY`, `RESEND_FROM_EMAIL` (for example, `notifications@ydkcoachingcenter.com`), and `INQUIRY_NOTIFICATION_EMAIL` (`ydkcoachingcenter@gmail.com`) in `.env` for local use and in Vercel's environment variables for production.
+4. Redeploy after setting the production variables. Keep the API key private; email alerts remain disabled until all three variables are configured.
+
 ## Admin portal and editable content
 
 The admin portal uses a page-first editing workflow: choose one of the five public pages, edit its sections, and review the changes in a live desktop or mobile preview before saving. The Media library manages site images; Shared content holds text reused across pages. Enquiries, student/parent reviews, student records, teacher records, and institute branches have separate management screens. Reviews remain unpublished until approved.
@@ -40,6 +49,7 @@ Admin and branch-manager sessions expire after 30 minutes without portal activit
   - `FIREBASE_SERVICE_ACCOUNT_JSON` (full service-account JSON)
   - `ADMIN_EMAIL` (optional; defaults to `ydkcoachingcenter@gmail.com`)
   - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` (for image uploads)
+  - `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `INQUIRY_NOTIFICATION_EMAIL` (for enquiry email alerts)
   - Optional collection overrides: `INQUIRY_COLLECTION`, `REVIEW_COLLECTION`, `STUDENT_COLLECTION`, `STUDENT_FEE_COLLECTION`, `TEACHER_COLLECTION`, `TEACHER_SALARY_COLLECTION`, `BRANCH_COLLECTION`, `STAFF_ACCOUNT_COLLECTION`, `FAMILY_ACCOUNT_COLLECTION`, and `SITE_CONTENT_COLLECTION`
 - Redeploy after changing environment variables.
 

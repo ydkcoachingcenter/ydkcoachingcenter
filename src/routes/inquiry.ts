@@ -3,6 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { getDb } from '../firebase.js';
 import { config } from '../config.js';
+import { sendInquiryEmailNotification } from '../inquiry-notifications.js';
 import { BOARDS, CLASSES, COURSE_TYPES, STREAMS, type InquiryInput } from '../types.js';
 
 const text = (max: number) =>
@@ -39,14 +40,17 @@ inquiryRouter.post('/', limiter, async (req, res) => {
   const { website, ...data } = parsed.data;
   if (website) { res.json({ success: true }); return; } // bots: pretend success
 
+  const doc: InquiryInput & { branchId: string; status: 'new'; createdAt: string } = {
+    ...data, branchId: 'head-institute', status: 'new', createdAt: new Date().toISOString(),
+  };
   try {
-    const doc: InquiryInput & { branchId: string; status: 'new'; createdAt: string } = {
-      ...data, branchId: 'head-institute', status: 'new', createdAt: new Date().toISOString(),
-    };
     await getDb().collection(config.collection).add(doc);
-    res.json({ success: true, message: 'Saved' });
   } catch (err) {
     console.error('Inquiry save failed:', err);
     res.status(500).json({ success: false, message: 'Server error.' });
+    return;
   }
+
+  await sendInquiryEmailNotification(doc);
+  res.json({ success: true, message: 'Saved' });
 });

@@ -20,6 +20,9 @@ export const config = {
   familyAccountCollection: process.env.FAMILY_ACCOUNT_COLLECTION ?? 'institute_family_accounts',
   contentCollection: process.env.SITE_CONTENT_COLLECTION ?? 'site_content',
   adminEmail: process.env.ADMIN_EMAIL ?? 'ydkcoachingcenter@gmail.com',
+  resendApiKey: process.env.RESEND_API_KEY,
+  resendFromEmail: process.env.RESEND_FROM_EMAIL,
+  inquiryNotificationEmail: process.env.INQUIRY_NOTIFICATION_EMAIL,
   serviceAccountPath: process.env.FIREBASE_SERVICE_ACCOUNT_PATH,
   serviceAccountJson: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
   get firebaseApiKey(): string {
