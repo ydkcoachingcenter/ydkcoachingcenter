@@ -195,7 +195,6 @@ button, input, select, textarea { font: inherit; }
 .story-section { padding: 78px 0; background: var(--paper); }
 .story-grid { display: grid; grid-template-columns: .75fr 1.25fr; align-items: start; gap: clamp(36px, 6vw, 80px); padding: clamp(26px, 5vw, 52px); border: 1px solid rgba(16,29,59,.08); border-left: 5px solid var(--gold); border-radius: 16px; background: var(--white); box-shadow: 0 16px 38px rgba(16,29,59,.07); }
 .story-heading h2 { margin-top: 15px; color: var(--navy); font-size: clamp(2rem, 4vw, 3.15rem); letter-spacing: -.045em; }
-.story-quote { margin: 24px 0 0; padding: 20px; border-left: 4px solid var(--gold); border-radius: 0 10px 10px 0; background: var(--navy); color: var(--white); font: 700 clamp(1.05rem, 1.3vw, 1.22rem)/1.5 var(--display); }
 .story-copy { color: #586277; font-size: 1rem; line-height: 1.8; white-space: pre-line; }
 .story-content .button { margin-top: 24px; }
 
