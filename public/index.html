@@ -147,8 +147,15 @@
         <p data-cms="home.reviewsIntro">Students and parents can share their experience. Approved reviews show only the reviewer’s first name and role.</p>
       </div>
       <div class="reviews-grid">
-        <div id="reviewList" class="review-list" role="region" aria-label="Published student reviews" aria-live="polite">
-          <p class="review-state">Loading student reviews…</p>
+        <div class="review-carousel" role="region" aria-roledescription="carousel" aria-label="Published student reviews">
+          <div id="reviewList" class="review-list" aria-live="polite">
+            <p class="review-state">Loading student reviews…</p>
+          </div>
+          <div id="reviewControls" class="review-controls" hidden>
+            <span id="reviewPosition" class="review-position" aria-live="polite" aria-atomic="true"></span>
+            <button id="reviewPrevious" class="review-nav-button" type="button" aria-label="Previous review"><span aria-hidden="true">←</span></button>
+            <button id="reviewNext" class="review-nav-button" type="button" aria-label="Next review"><span aria-hidden="true">→</span></button>
+          </div>
         </div>
         <form id="reviewForm" class="review-form inquiry-form" novalidate>
           <div class="form-heading"><span>YDK / STUDENT &amp; PARENT REVIEW</span><h3 data-cms="home.reviewFormTitle">Tell us what you think</h3></div>

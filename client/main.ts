@@ -113,6 +113,35 @@ if (form) {
 
 const reviewList = document.querySelector<HTMLElement>('#reviewList');
 if (reviewList) {
+  const reviewControls = $<HTMLElement>('#reviewControls');
+  const reviewPosition = $<HTMLElement>('#reviewPosition');
+  const previousReviewButton = $<HTMLButtonElement>('#reviewPrevious');
+  const nextReviewButton = $<HTMLButtonElement>('#reviewNext');
+  let activeReviewIndex = 0;
+  const updateReviewSlider = (): void => {
+    const slides = $$('.review-card', reviewList);
+    if (!slides.length) {
+      reviewControls.hidden = true;
+      return;
+    }
+    activeReviewIndex = (activeReviewIndex + slides.length) % slides.length;
+    slides.forEach((slide, index) => {
+      slide.hidden = index !== activeReviewIndex;
+      slide.setAttribute('aria-label', `Review ${index + 1} of ${slides.length}`);
+    });
+    reviewControls.hidden = slides.length < 2;
+    reviewPosition.textContent = `${activeReviewIndex + 1} / ${slides.length}`;
+    reviewPosition.setAttribute('aria-label', `Review ${activeReviewIndex + 1} of ${slides.length}`);
+  };
+  const moveReview = (direction: -1 | 1): void => {
+    const slides = $$('.review-card', reviewList);
+    if (slides.length < 2) return;
+    activeReviewIndex = (activeReviewIndex + direction + slides.length) % slides.length;
+    updateReviewSlider();
+  };
+  previousReviewButton.addEventListener('click', () => moveReview(-1));
+  nextReviewButton.addEventListener('click', () => moveReview(1));
+
   const loadReviews = async (): Promise<void> => {
     try {
       const res = await fetch('/api/reviews');
@@ -125,11 +154,14 @@ if (reviewList) {
         state.className = 'review-state';
         state.textContent = 'No approved reviews yet. Be the first to share your experience.';
         reviewList.replaceChildren(state);
+        reviewControls.hidden = true;
         return;
       }
       const cards = out.items.map((review) => {
         const card = document.createElement('article');
         card.className = 'review-card';
+        card.setAttribute('role', 'group');
+        card.setAttribute('aria-roledescription', 'slide');
         const stars = document.createElement('span');
         stars.className = 'review-stars';
         stars.setAttribute('role', 'img');
@@ -144,11 +176,14 @@ if (reviewList) {
         return card;
       });
       reviewList.replaceChildren(...cards);
+      activeReviewIndex = 0;
+      updateReviewSlider();
     } catch (err) {
       const state = document.createElement('p');
       state.className = 'review-state';
       state.textContent = err instanceof Error ? err.message : 'Could not load student reviews.';
       reviewList.replaceChildren(state);
+      reviewControls.hidden = true;
     }
   };
   if ('IntersectionObserver' in window) {

@@ -36,11 +36,13 @@ interface Inquiry {
 
 interface Review {
   id: string;
-  name: string;
-  relationship: 'student' | 'parent';
-  course: string;
+  firstName?: string;
+  reviewerType?: string;
+  reviewText?: string;
+  name?: string;
+  relationship?: string;
+  message?: string;
   rating: number;
-  message: string;
   status: 'pending' | 'approved' | 'rejected';
   consent: boolean;
   createdAt: string;
@@ -2487,7 +2489,10 @@ function showReviews(): Promise<void> {
   return api<ListResponse<Review>>('/api/admin/reviews')
     .then(({ items }) => {
       const rows = items.map((item) => {
-        const status = el('select', { 'aria-label': `Review status for ${item.name}` },
+        const name = item.firstName ?? item.name ?? '—';
+        const reviewer = item.reviewerType ?? item.relationship ?? '—';
+        const reviewText = item.reviewText ?? item.message ?? '—';
+        const status = el('select', { 'aria-label': `Review status for ${name}` },
           ...['pending', 'approved', 'rejected'].map((value) => {
             const option = el('option', { value }, value);
             option.selected = item.status === value;
@@ -2509,11 +2514,10 @@ function showReviews(): Promise<void> {
           }
         });
         return el('tr', {},
-          el('td', {}, item.name),
-          el('td', {}, item.relationship),
-          el('td', {}, item.course || '—'),
+          el('td', {}, name),
+          el('td', {}, reviewer),
           el('td', {}, `${item.rating}/5`),
-          el('td', { class: 'message-cell' }, item.message),
+          el('td', { class: 'message-cell' }, reviewText),
           el('td', {}, item.consent ? 'Yes' : 'No'),
           el('td', {}, time(item.createdAt)),
           el('td', {}, status),
@@ -2522,9 +2526,9 @@ function showReviews(): Promise<void> {
       const table = el('div', { class: 'wp-table-wrap' },
         el('table', { class: 'wp-table' },
           el('thead', {}, el('tr', {},
-            ...['Name', 'From', 'Course', 'Rating', 'Review', 'Consent', 'Received', 'Status'].map((label) => el('th', {}, label)),
+            ...['Name', 'From', 'Rating', 'Review', 'Consent', 'Received', 'Status'].map((label) => el('th', {}, label)),
           )),
-          el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '8' }, 'No reviews yet.'))])),
+          el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '7' }, 'No reviews yet.'))])),
         ),
       );
       adminShell('reviews', 'Reviews', 'Moderate reviews submitted by students and parents.', table);

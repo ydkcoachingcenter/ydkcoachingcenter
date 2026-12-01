@@ -233,12 +233,18 @@ button, input, select, textarea { font: inherit; }
 .review-heading h2 { margin-top: 15px; color: var(--navy); font-size: clamp(2.2rem, 4vw, 3.4rem); letter-spacing: -.045em; }
 .review-heading > p:not(.eyebrow) { margin-top: 13px; color: var(--muted); }
 .reviews-grid { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(28px, 5vw, 64px); align-items: start; }
-.review-list { display: grid; gap: 14px; align-content: start; }
-.review-card { padding: 23px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
+.review-carousel { min-width: 0; }
+.review-list { display: grid; min-height: 190px; gap: 14px; align-content: start; }
+.review-card { min-height: 190px; padding: 23px; border: 1px solid var(--line); border-radius: 12px; background: var(--white); }
+.review-card[hidden], .review-controls[hidden] { display: none; }
 .review-stars { color: #b98200; font-size: 1.05rem; letter-spacing: .12em; }
 .review-card blockquote { margin-top: 12px; color: var(--ink); font-size: .96rem; line-height: 1.65; }
 .review-author { margin-top: 14px; color: var(--muted); font-size: .78rem; font-weight: 700; }
 .review-state { padding: 23px; border: 1px dashed #c9cdd5; border-radius: 12px; color: var(--muted); }
+.review-controls { display: flex; align-items: center; justify-content: flex-end; gap: 11px; margin-top: 14px; }
+.review-position { min-width: 42px; color: var(--muted); font-size: .78rem; font-weight: 700; text-align: center; }
+.review-nav-button { display: grid; width: 44px; height: 44px; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--white); color: var(--navy); font-size: 1.2rem; cursor: pointer; transition: background .18s ease, border-color .18s ease, transform .18s ease; }
+.review-nav-button:hover { transform: translateY(-2px); border-color: var(--navy); background: var(--paper); }
 .review-form { display: grid; gap: 13px; padding: clamp(22px, 4vw, 32px); border: 1px solid var(--line); border-radius: 15px; background: var(--white); box-shadow: 0 16px 38px rgba(16,29,59,.07); }
 .review-consent { grid-template-columns: auto 1fr!important; align-items: start; gap: 10px!important; }
 .review-consent input { width: 18px!important; height: 18px; margin: 3px 0 0; accent-color: var(--navy); }
