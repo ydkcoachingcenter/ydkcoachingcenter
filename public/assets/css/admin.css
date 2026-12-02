@@ -433,3 +433,19 @@ a { color: inherit; }
   .wp-dashboard-quick-links { display: grid; grid-template-columns: minmax(0, 1fr); }
   .wp-dashboard-quick-links .wp-button { width: 100%; }
 }
+
+.portal-access-page > section + section { margin-top: 36px; }
+.portal-access-card {
+  display: grid;
+  gap: 16px;
+  margin-top: 14px;
+  padding: clamp(16px, 3vw, 22px);
+  border: 1px solid #e1e6ef;
+  border-radius: 12px;
+  background: #fff;
+}
+.portal-access-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.portal-access-heading h3 { margin: 0 0 5px; font-size: 1rem; }
+.portal-access-heading p { margin: 0; color: #64728b; font-size: .82rem; overflow-wrap: anywhere; }
+.portal-link-fields select[multiple] { min-height: 120px; }
+.portal-active-accounts { margin-top: 34px; }

@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { getDb, getFirebaseAuth } from '../firebase.js';
+import { firebaseAuthRequest } from '../firebase-auth.js';
 import { config } from '../config.js';
 import {
   type BranchRecord,
@@ -11,11 +12,16 @@ import {
   type BranchStaffAccount,
   CLASSES,
   FEE_PAYMENT_METHODS,
+  PORTAL_ROLES,
   REVIEW_STATUSES,
+  SCHEDULE_DAYS,
   STATUSES,
   STUDENT_STATUSES,
   TEACHER_STATUSES,
   type Inquiry,
+  type PortalAccount,
+  type PortalSignupRequest,
+  type StudentScheduleInput,
   type StudentRecord,
   type StudentFeeCollection,
   type StudentRecordInput,
@@ -141,19 +147,6 @@ const credentialsSchema = z.object({
 
 function isInvalidCredentialCode(code: string): boolean {
   return ['EMAIL_NOT_FOUND', 'INVALID_PASSWORD', 'INVALID_LOGIN_CREDENTIALS', 'USER_DISABLED'].includes(code);
-}
-
-async function firebaseAuthRequest(
-  action: 'signInWithPassword' | 'sendOobCode',
-  body: Record<string, string | boolean>,
-): Promise<{ ok: boolean; email?: string; localId?: string; errorCode: string }> {
-  const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:${action}?key=${encodeURIComponent(config.firebaseApiKey)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const result = await response.json() as { email?: string; localId?: string; error?: { message?: string } };
-  return { ok: response.ok, email: result.email, localId: result.localId, errorCode: result.error?.message ?? '' };
 }
 
 adminRouter.post('/login', loginLimiter, async (req, res) => {
@@ -1657,5 +1650,510 @@ adminRouter.put('/content', requireAdmin, async (req, res) => {
   } catch (error) {
     console.error('Could not save editable site content:', error);
     res.status(500).json({ success: false, message: 'Could not save website content. Check the Firebase Firestore configuration.' });
+  }
+});
+
+class PortalAdminError extends Error {
+  constructor(readonly statusCode: number, message: string) {
+    super(message);
+  }
+}
+
+const portalApprovalSchema = z.object({
+  studentIds: z.array(recordIdSchema).max(100).default([]),
+  teacherId: recordIdSchema.optional(),
+}).strict();
+
+const portalAccountUpdateSchema = z.object({
+  status: z.enum(['active', 'inactive']),
+  studentIds: z.array(recordIdSchema).max(100),
+}).strict();
+
+async function validatePortalStudents(studentIds: string[]): Promise<StudentRecord[]> {
+  const uniqueIds = [...new Set(studentIds)];
+  if (uniqueIds.length !== studentIds.length) {
+    throw new PortalAdminError(422, 'Select each student only once.');
+  }
+  const snapshots = await Promise.all(uniqueIds.map((id) =>
+    getDb().collection(config.studentCollection).doc(id).get()));
+  if (snapshots.some((snapshot) => !snapshot.exists || snapshot.data()?.['status'] === 'withdrawn')) {
+    throw new PortalAdminError(422, 'Select valid, non-withdrawn student records.');
+  }
+  return snapshots.map((snapshot) => {
+    const data = snapshot.data()!;
+    return {
+      id: snapshot.id,
+      ...data,
+      branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+    } as StudentRecord;
+  });
+}
+
+async function validatePortalTeacher(teacherId: string): Promise<TeacherRecord> {
+  const snapshot = await getDb().collection(config.teacherCollection).doc(teacherId).get();
+  if (!snapshot.exists || snapshot.data()?.['status'] !== 'active') {
+    throw new PortalAdminError(422, 'Select an active teacher record.');
+  }
+  return { id: snapshot.id, ...snapshot.data() } as TeacherRecord;
+}
+
+function assertTeacherBranch(teacher: TeacherRecord, students: StudentRecord[]): void {
+  const teacherBranch = typeof teacher.branchId === 'string' ? teacher.branchId : HEAD_BRANCH_ID;
+  if (students.some((student) =>
+    (typeof student.branchId === 'string' ? student.branchId : HEAD_BRANCH_ID) !== teacherBranch)) {
+    throw new PortalAdminError(422, 'Assign teachers only to students in the same branch.');
+  }
+}
+
+adminRouter.get('/portal-signups', preventAdminDataCaching, requireAdmin, async (_req, res) => {
+  try {
+    const snapshot = await getDb().collection(config.portalSignupCollection)
+      .orderBy('createdAt', 'desc').limit(300).get();
+    const items = snapshot.docs
+      .map((document) => ({ id: document.id, ...document.data() }) as PortalSignupRequest)
+      .filter((request) => request.status === 'pending');
+    res.json({ success: true, items });
+  } catch (error) {
+    console.error('Could not load portal signup requests:', error);
+    res.status(500).json({ success: false, message: 'Could not load portal signup requests.' });
+  }
+});
+
+adminRouter.get('/portal-accounts', preventAdminDataCaching, requireAdmin, async (_req, res) => {
+  try {
+    const snapshot = await getDb().collection(config.portalAccountCollection).orderBy('createdAt', 'desc').limit(500).get();
+    const items = snapshot.docs.map((document) =>
+      ({ id: document.id, ...document.data() }) as PortalAccount);
+    res.json({ success: true, items });
+  } catch (error) {
+    console.error('Could not load portal accounts:', error);
+    res.status(500).json({ success: false, message: 'Could not load portal accounts.' });
+  }
+});
+
+adminRouter.post('/portal-signups/:id/approve', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  const parsed = portalApprovalSchema.safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(422).json({ success: false, message: 'Check the account links before approving this request.' });
+    return;
+  }
+  let createdUid: string | undefined;
+  try {
+    const database = getDb();
+    const signupReference = database.collection(config.portalSignupCollection).doc(id.data);
+    const signupSnapshot = await signupReference.get();
+    if (!signupSnapshot.exists || signupSnapshot.data()?.['status'] !== 'pending') {
+      res.status(404).json({ success: false, message: 'Pending signup request not found.' });
+      return;
+    }
+    const request = { id: signupSnapshot.id, ...signupSnapshot.data() } as PortalSignupRequest;
+    let teacher: TeacherRecord | undefined;
+    let students: StudentRecord[] = [];
+    if (request.role === 'student' && parsed.data.studentIds.length !== 1) {
+      res.status(422).json({ success: false, message: 'Link a student signup to exactly one student record.' });
+      return;
+    }
+    if (request.role === 'parent' && parsed.data.studentIds.length < 1) {
+      res.status(422).json({ success: false, message: 'Link a parent account to at least one student record.' });
+      return;
+    }
+    if (request.role === 'teacher' && !parsed.data.teacherId) {
+      res.status(422).json({ success: false, message: 'Link a teacher signup to a teacher record.' });
+      return;
+    }
+    if (request.role === 'teacher' && parsed.data.studentIds.length < 1) {
+      res.status(422).json({ success: false, message: 'Assign at least one student to this teacher account.' });
+      return;
+    }
+    if (request.role !== 'teacher' && parsed.data.teacherId) {
+      res.status(422).json({ success: false, message: 'Only teacher accounts can be linked to a teacher record.' });
+      return;
+    }
+    students = await validatePortalStudents(parsed.data.studentIds);
+    if (request.role === 'teacher') {
+      teacher = await validatePortalTeacher(parsed.data.teacherId!);
+      assertTeacherBranch(teacher, students);
+    }
+    const auth = getFirebaseAuth();
+    let user: Awaited<ReturnType<typeof auth.createUser>>;
+    try {
+      user = await auth.createUser({
+        email: request.email,
+        displayName: request.name,
+        emailVerified: false,
+        disabled: false,
+      });
+      createdUid = user.uid;
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error
+        && typeof error.code === 'string' ? error.code : '';
+      if (code === 'auth/email-already-exists') {
+        res.status(409).json({ success: false, message: 'A Firebase account already uses this email. Review the existing account before approving.' });
+        return;
+      }
+      throw error;
+    }
+    const now = new Date().toISOString();
+    const account: Omit<PortalAccount, 'id'> = {
+      role: request.role,
+      name: request.name,
+      email: request.email,
+      phone: request.phone,
+      studentIds: students.map((student) => student.id),
+      ...(teacher ? { teacherId: teacher.id } : {}),
+      status: 'active',
+      setupEmailSent: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const accountReference = database.collection(config.portalAccountCollection).doc(user.uid);
+    try {
+      await database.runTransaction(async (transaction) => {
+        const latestSignup = await transaction.get(signupReference);
+        if (!latestSignup.exists || latestSignup.data()?.['status'] !== 'pending') {
+          throw new PortalAdminError(409, 'This signup request has already been processed.');
+        }
+        transaction.create(accountReference, account);
+        transaction.update(signupReference, {
+          status: 'approved',
+          accountUid: user.uid,
+          updatedAt: now,
+        });
+      });
+    } catch (error) {
+      try {
+        await auth.deleteUser(user.uid);
+      } catch (cleanupError) {
+        console.error('Could not clean up an incomplete portal account:', cleanupError);
+      }
+      createdUid = undefined;
+      throw error;
+    }
+    let setupEmailSent = false;
+    try {
+      const reset = await firebaseAuthRequest('sendOobCode', {
+        requestType: 'PASSWORD_RESET',
+        email: request.email,
+      });
+      setupEmailSent = reset.ok;
+      if (!reset.ok) {
+        console.error('Portal account was approved but Firebase did not send the setup email:', reset.errorCode || 'unknown error');
+      }
+    } catch (error) {
+      console.error('Portal account was approved but the setup email request failed:', error);
+    }
+    try {
+      await accountReference.update({ setupEmailSent, updatedAt: new Date().toISOString() });
+    } catch (error) {
+      console.error('Could not update the portal setup email status:', error);
+    }
+    res.status(201).json({
+      success: true,
+      item: { id: user.uid, ...account, setupEmailSent },
+      message: setupEmailSent
+        ? 'Portal account approved and password setup email sent.'
+        : 'Portal account approved, but the password setup email failed. Use Resend setup to try again.',
+    });
+  } catch (error) {
+    if (error instanceof PortalAdminError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    if (createdUid) {
+      try {
+        await getFirebaseAuth().deleteUser(createdUid);
+        await getDb().collection(config.portalAccountCollection).doc(createdUid).delete();
+      } catch (cleanupError) {
+        console.error('Could not clean up a failed portal account approval:', cleanupError);
+      }
+    }
+    console.error('Could not approve portal signup request:', error);
+    res.status(500).json({ success: false, message: 'Could not approve this portal signup request.' });
+  }
+});
+
+adminRouter.patch('/portal-signups/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  const parsed = z.object({ status: z.literal('rejected') }).strict().safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(422).json({ success: false, message: 'Invalid signup request action.' });
+    return;
+  }
+  try {
+    const reference = getDb().collection(config.portalSignupCollection).doc(id.data);
+    const snapshot = await reference.get();
+    if (!snapshot.exists || snapshot.data()?.['status'] !== 'pending') {
+      res.status(404).json({ success: false, message: 'Pending signup request not found.' });
+      return;
+    }
+    await reference.update({ status: 'rejected', updatedAt: new Date().toISOString() });
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Could not reject portal signup request:', error);
+    res.status(500).json({ success: false, message: 'Could not update the signup request.' });
+  }
+});
+
+adminRouter.patch('/portal-accounts/:id', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  const parsed = portalAccountUpdateSchema.safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(422).json({ success: false, message: 'Check the portal account status and student links.' });
+    return;
+  }
+  try {
+    const reference = getDb().collection(config.portalAccountCollection).doc(id.data);
+    const snapshot = await reference.get();
+    if (!snapshot.exists) {
+      res.status(404).json({ success: false, message: 'Portal account not found.' });
+      return;
+    }
+    const account = { id: snapshot.id, ...snapshot.data() } as PortalAccount;
+    let studentIds = account.studentIds;
+    if (parsed.data.status === 'active') {
+      if (account.role === 'student' && parsed.data.studentIds.length !== 1) {
+        res.status(422).json({ success: false, message: 'A student account must be linked to exactly one student record.' });
+        return;
+      }
+      if (account.role === 'parent' && parsed.data.studentIds.length < 1) {
+        res.status(422).json({ success: false, message: 'A parent account must be linked to at least one student record.' });
+        return;
+      }
+      const students = await validatePortalStudents(parsed.data.studentIds);
+      if (account.role === 'teacher') {
+        if (students.length < 1) {
+          res.status(422).json({ success: false, message: 'Assign at least one student to this teacher account.' });
+          return;
+        }
+        if (!account.teacherId) {
+          res.status(409).json({ success: false, message: 'This teacher account is missing its teacher record link.' });
+          return;
+        }
+        const teacher = await validatePortalTeacher(account.teacherId);
+        assertTeacherBranch(teacher, students);
+      }
+      studentIds = students.map((student) => student.id);
+    }
+    const updatedAt = new Date().toISOString();
+    const auth = getFirebaseAuth();
+    if (parsed.data.status === 'inactive') {
+      await reference.update({ status: 'inactive', updatedAt });
+      await auth.updateUser(id.data, { disabled: true });
+    } else {
+      await auth.updateUser(id.data, { disabled: false });
+      await reference.update({ status: 'active', studentIds, updatedAt });
+    }
+    res.json({
+      success: true,
+      item: { ...account, status: parsed.data.status, studentIds, updatedAt },
+    });
+  } catch (error) {
+    if (error instanceof PortalAdminError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    console.error('Could not update portal account:', error);
+    res.status(500).json({ success: false, message: 'Could not update this portal account.' });
+  }
+});
+
+adminRouter.post('/portal-accounts/:id/resend-setup', preventAdminDataCaching, requireAdmin, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  if (!id.success) {
+    res.status(422).json({ success: false, message: 'Invalid portal account.' });
+    return;
+  }
+  try {
+    const reference = getDb().collection(config.portalAccountCollection).doc(id.data);
+    const snapshot = await reference.get();
+    const account = snapshot.data();
+    if (!snapshot.exists || account?.['status'] !== 'active' || typeof account['email'] !== 'string') {
+      res.status(404).json({ success: false, message: 'Active portal account not found.' });
+      return;
+    }
+    const reset = await firebaseAuthRequest('sendOobCode', {
+      requestType: 'PASSWORD_RESET',
+      email: account['email'],
+    });
+    if (!reset.ok) {
+      console.error('Firebase did not send a portal password setup email:', reset.errorCode || 'unknown error');
+      res.status(503).json({ success: false, message: 'Could not send the password setup email. Check Firebase Authentication email settings.' });
+      return;
+    }
+    await reference.update({ setupEmailSent: true, updatedAt: new Date().toISOString() });
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Could not resend portal setup email:', error);
+    res.status(500).json({ success: false, message: 'Could not resend the password setup email.' });
+  }
+});
+
+const adminScheduleSchema = z.object({
+  day: z.enum(SCHEDULE_DAYS),
+  startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  endTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  subject: z.string().trim().min(1).max(100),
+  room: z.string().trim().max(100).default(''),
+  teacherId: recordIdSchema,
+}).strict().superRefine((data, context) => {
+  if (data.endTime <= data.startTime) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['endTime'], message: 'End time must be after start time.' });
+  }
+});
+
+async function getScheduleStudentForAdmin(
+  studentId: string,
+  session: PortalSession,
+): Promise<StudentRecord> {
+  const snapshot = await getDb().collection(config.studentCollection).doc(studentId).get();
+  if (!snapshot.exists) throw new PortalAdminError(404, 'Student record not found.');
+  const data = snapshot.data()!;
+  const student = {
+    id: snapshot.id,
+    ...data,
+    branchId: typeof data['branchId'] === 'string' ? data['branchId'] : HEAD_BRANCH_ID,
+  } as StudentRecord;
+  if (student.status !== 'active') throw new PortalAdminError(404, 'Active student record not found.');
+  if (session.role === 'branch_manager' && student.branchId !== session.branchId) {
+    throw new PortalAdminError(404, 'Student record not found.');
+  }
+  return student;
+}
+
+async function validateScheduleTeacher(teacherId: string, branchId: string): Promise<TeacherRecord> {
+  const teacher = await validatePortalTeacher(teacherId);
+  const teacherBranchId = typeof teacher.branchId === 'string' ? teacher.branchId : HEAD_BRANCH_ID;
+  if (teacherBranchId !== branchId) {
+    throw new PortalAdminError(422, 'Select an active teacher from the student’s branch.');
+  }
+  return teacher;
+}
+
+adminRouter.get('/students/:id/schedule', preventAdminDataCaching, requirePortalUser, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  if (!id.success) {
+    res.status(422).json({ success: false, message: 'Invalid student record.' });
+    return;
+  }
+  try {
+    const session = getPortalSession(res);
+    await getScheduleStudentForAdmin(id.data, session);
+    const snapshot = await getDb().collection(config.studentScheduleCollection)
+      .where('studentId', '==', id.data).limit(100).get();
+    const items = snapshot.docs.map((document) => ({ id: document.id, ...document.data() }));
+    res.json({ success: true, items });
+  } catch (error) {
+    if (error instanceof PortalAdminError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    console.error('Could not load student schedules:', error);
+    res.status(500).json({ success: false, message: 'Could not load the student schedule.' });
+  }
+});
+
+adminRouter.post('/students/:id/schedule', preventAdminDataCaching, requirePortalUser, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  const parsed = adminScheduleSchema.safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(422).json({ success: false, message: !parsed.success ? parsed.error.issues[0]?.message ?? 'Check the schedule details.' : 'Invalid student record.' });
+    return;
+  }
+  try {
+    const student = await getScheduleStudentForAdmin(id.data, getPortalSession(res));
+    const teacher = await validateScheduleTeacher(parsed.data.teacherId, student.branchId);
+    const now = new Date().toISOString();
+    const item: Omit<StudentScheduleInput, 'id'> & {
+      studentId: string; branchId: string; teacherId: string; teacherName: string; createdAt: string; updatedAt: string;
+    } = {
+      day: parsed.data.day,
+      startTime: parsed.data.startTime,
+      endTime: parsed.data.endTime,
+      subject: parsed.data.subject,
+      room: parsed.data.room,
+      studentId: student.id,
+      branchId: student.branchId,
+      teacherId: teacher.id,
+      teacherName: teacher.teacherName,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const reference = await getDb().collection(config.studentScheduleCollection).add(item);
+    res.status(201).json({ success: true, item: { id: reference.id, ...item } });
+  } catch (error) {
+    if (error instanceof PortalAdminError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    console.error('Could not save student schedule:', error);
+    res.status(500).json({ success: false, message: 'Could not save the student schedule.' });
+  }
+});
+
+adminRouter.put('/students/:id/schedule/:scheduleId', preventAdminDataCaching, requirePortalUser, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  const scheduleId = recordIdSchema.safeParse(req.params.scheduleId);
+  const parsed = adminScheduleSchema.safeParse(req.body);
+  if (!id.success || !scheduleId.success || !parsed.success) {
+    res.status(422).json({ success: false, message: !parsed.success ? parsed.error.issues[0]?.message ?? 'Check the schedule details.' : 'Invalid schedule record.' });
+    return;
+  }
+  try {
+    const student = await getScheduleStudentForAdmin(id.data, getPortalSession(res));
+    const reference = getDb().collection(config.studentScheduleCollection).doc(scheduleId.data);
+    const existing = await reference.get();
+    if (!existing.exists || existing.data()?.['studentId'] !== student.id) {
+      res.status(404).json({ success: false, message: 'Schedule record not found.' });
+      return;
+    }
+    const teacher = await validateScheduleTeacher(parsed.data.teacherId, student.branchId);
+    const updatedAt = new Date().toISOString();
+    const data = {
+      day: parsed.data.day,
+      startTime: parsed.data.startTime,
+      endTime: parsed.data.endTime,
+      subject: parsed.data.subject,
+      room: parsed.data.room,
+      teacherId: teacher.id,
+      teacherName: teacher.teacherName,
+      updatedAt,
+    };
+    await reference.update(data);
+    res.json({ success: true, item: { id: reference.id, ...existing.data(), ...data } });
+  } catch (error) {
+    if (error instanceof PortalAdminError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    console.error('Could not update student schedule:', error);
+    res.status(500).json({ success: false, message: 'Could not update the student schedule.' });
+  }
+});
+
+adminRouter.delete('/students/:id/schedule/:scheduleId', preventAdminDataCaching, requirePortalUser, async (req, res) => {
+  const id = recordIdSchema.safeParse(req.params.id);
+  const scheduleId = recordIdSchema.safeParse(req.params.scheduleId);
+  if (!id.success || !scheduleId.success) {
+    res.status(422).json({ success: false, message: 'Invalid schedule record.' });
+    return;
+  }
+  try {
+    const student = await getScheduleStudentForAdmin(id.data, getPortalSession(res));
+    const reference = getDb().collection(config.studentScheduleCollection).doc(scheduleId.data);
+    const existing = await reference.get();
+    if (!existing.exists || existing.data()?.['studentId'] !== student.id) {
+      res.status(404).json({ success: false, message: 'Schedule record not found.' });
+      return;
+    }
+    await reference.delete();
+    res.json({ success: true });
+  } catch (error) {
+    if (error instanceof PortalAdminError) {
+      res.status(error.statusCode).json({ success: false, message: error.message });
+      return;
+    }
+    console.error('Could not delete student schedule:', error);
+    res.status(500).json({ success: false, message: 'Could not delete the student schedule.' });
   }
 });

@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { readSiteContent } from './content-store.js';
 import { logInquiryEmailConfiguration } from './inquiry-notifications.js';
 import { inquiryRouter } from './routes/inquiry.js';
+import { portalRouter } from './routes/portal.js';
 import { reviewsRouter } from './routes/reviews.js';
 import { adminRouter } from './routes/admin.js';
 
@@ -45,6 +46,7 @@ app.get('/api/content', async (_req, res) => {
   }
 });
 app.use('/api/inquiry', inquiryRouter);
+app.use('/api/portal', portalRouter);
 app.use('/api/reviews', reviewsRouter);
 app.use('/api/admin', adminRouter);
 app.use(express.static(publicDir, {

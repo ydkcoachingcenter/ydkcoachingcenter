@@ -212,6 +212,43 @@ interface BranchStaffAccount {
   updatedAt: string;
 }
 
+interface PortalSignupRequest {
+  id: string;
+  role: 'student' | 'parent' | 'teacher';
+  name: string;
+  email: string;
+  phone: string;
+  requestedStudents: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+interface PortalAccount {
+  id: string;
+  role: 'student' | 'parent' | 'teacher';
+  name: string;
+  email: string;
+  phone: string;
+  studentIds: string[];
+  teacherId?: string;
+  status: 'active' | 'inactive';
+  setupEmailSent: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StudentSchedule {
+  id: string;
+  studentId: string;
+  teacherId: string;
+  teacherName: string;
+  day: string;
+  startTime: string;
+  endTime: string;
+  subject: string;
+  room: string;
+}
+
 interface SitePage {
   id: string;
   title: string;
@@ -220,7 +257,7 @@ interface SitePage {
   description: string;
 }
 
-type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'branches' | 'staff' | 'admissions' | 'students' | 'teachers' | 'inquiries' | 'reviews';
+type AdminSection = 'dashboard' | 'pages' | 'media' | 'settings' | 'branches' | 'staff' | 'portal' | 'admissions' | 'students' | 'teachers' | 'inquiries' | 'reviews';
 
 const root = document.querySelector<HTMLElement>('#app');
 const ADMIN_EMAIL = 'ydkcoachingcenter@gmail.com';
@@ -549,6 +586,7 @@ function adminShell(
     { id: 'settings', label: 'Shared content' },
     { id: 'branches', label: 'Branches' },
     { id: 'staff', label: 'Staff accounts' },
+    { id: 'portal', label: 'Portal access' },
     { id: 'admissions', label: 'Admissions' },
     { id: 'students', label: 'Students' },
     { id: 'teachers', label: 'Teachers' },
@@ -578,6 +616,7 @@ function adminShell(
         settings: () => { void showSharedContent(); },
         branches: () => { void showBranches(); },
         staff: () => { void showStaff(); },
+        portal: () => { void showPortalAccess(); },
         admissions: () => showAdmissionForm(),
         students: () => { void showStudents(); },
         teachers: () => { void showTeachers(); },
@@ -993,6 +1032,188 @@ async function showStaffForm(branches: BranchRecord[], account?: BranchStaffAcco
     }
   });
   adminShell('staff', account ? 'Manage branch manager' : 'Add branch manager', 'Account access is limited to one assigned branch.', el('section', { class: 'wp-student-form-card' }, form));
+}
+
+async function showPortalAccess(notice?: string): Promise<void> {
+  try {
+    const [signups, accounts, studentsResponse, teachersResponse] = await Promise.all([
+      api<ListResponse<PortalSignupRequest>>('/api/admin/portal-signups'),
+      api<ListResponse<PortalAccount>>('/api/admin/portal-accounts'),
+      api<ListResponse<StudentRecord>>('/api/admin/students'),
+      api<ListResponse<TeacherRecord>>('/api/admin/teachers'),
+    ]);
+    const students = studentsResponse.items.filter((student) => student.status !== 'withdrawn');
+    const teachers = teachersResponse.items.filter((teacher) => teacher.status === 'active');
+    const studentLabel = (student: StudentRecord): string =>
+      `${student.studentName} · ${student.classLevel} · ${student.guardianPhone}`;
+    const selectedIds = (select: HTMLSelectElement): string[] =>
+      Array.from(select.selectedOptions).map((option) => option.value).filter(Boolean);
+
+    const signupCards = signups.items.map((request) => {
+      const studentSelect = el('select', {
+        'aria-label': `Link students for ${request.name}`,
+        ...(request.role === 'parent' || request.role === 'teacher' ? { multiple: '', size: '5' } : {}),
+      });
+      if (request.role === 'student') studentSelect.append(el('option', { value: '' }, 'Choose the student record'));
+      students.forEach((student) => studentSelect.append(el('option', { value: student.id }, studentLabel(student))));
+
+      const teacherSelect = el('select', { 'aria-label': `Link teacher record for ${request.name}` },
+        el('option', { value: '' }, 'Choose the teacher record'),
+        ...teachers.map((teacher) => el('option', { value: teacher.id }, `${teacher.teacherName} · ${teacher.subjects}`)),
+      );
+      const feedback = el('p', { class: 'wp-student-feedback', role: 'status', 'aria-live': 'polite' });
+      const approve = el('button', { class: 'wp-button is-primary', type: 'button' }, 'Approve and email setup link');
+      const reject = el('button', { class: 'wp-button is-danger', type: 'button' }, 'Reject');
+      const linkFields = el('div', { class: 'wp-student-fields-grid portal-link-fields' },
+        ...(request.role === 'teacher'
+          ? [el('label', { class: 'wp-student-field' }, 'Teacher record', teacherSelect)]
+          : []),
+        el('label', { class: 'wp-student-field' },
+          request.role === 'student' ? 'Student record' : request.role === 'parent' ? 'Linked children' : 'Assigned students',
+          studentSelect,
+        ),
+      );
+      approve.addEventListener('click', async () => {
+        approve.disabled = true;
+        reject.disabled = true;
+        feedback.textContent = '';
+        try {
+          const result = await api<ApiError & { message?: string }>(
+            `/api/admin/portal-signups/${encodeURIComponent(request.id)}/approve`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                studentIds: selectedIds(studentSelect),
+                ...(request.role === 'teacher' ? { teacherId: teacherSelect.value } : {}),
+              }),
+            },
+          );
+          await showPortalAccess(result.message ?? 'Portal account approved.');
+        } catch (error) {
+          feedback.textContent = error instanceof Error ? error.message : 'Could not approve this signup.';
+          approve.disabled = false;
+          reject.disabled = false;
+        }
+      });
+      reject.addEventListener('click', async () => {
+        if (!window.confirm(`Reject the portal signup request from ${request.name}?`)) return;
+        approve.disabled = true;
+        reject.disabled = true;
+        try {
+          await api(`/api/admin/portal-signups/${encodeURIComponent(request.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'rejected' }),
+          });
+          await showPortalAccess('Signup request rejected.');
+        } catch (error) {
+          feedback.textContent = error instanceof Error ? error.message : 'Could not reject this signup.';
+          approve.disabled = false;
+          reject.disabled = false;
+        }
+      });
+      return el('article', { class: 'portal-access-card' },
+        el('div', { class: 'portal-access-heading' },
+          el('div', {}, el('h3', {}, request.name), el('p', {}, `${request.role} · ${request.email} · ${request.phone}`)),
+          el('span', { class: 'wp-student-status is-new' }, 'pending'),
+        ),
+        ...(request.requestedStudents
+          ? [el('p', { class: 'wp-field-help' }, `Student name(s) supplied: ${request.requestedStudents}`)]
+          : []),
+        linkFields,
+        el('div', { class: 'wp-student-form-actions' }, feedback, reject, approve),
+      );
+    });
+
+    const accountCards = accounts.items.map((account) => {
+      const studentSelect = el('select', {
+        'aria-label': `Linked students for ${account.name}`,
+        ...(account.role !== 'student' ? { multiple: '', size: '5' } : {}),
+      });
+      if (account.role === 'student') studentSelect.append(el('option', { value: '' }, 'Choose the student record'));
+      students.forEach((student) => {
+        const option = el('option', { value: student.id }, studentLabel(student));
+        option.selected = account.studentIds.includes(student.id);
+        studentSelect.append(option);
+      });
+      const status = el('select', { 'aria-label': `Portal status for ${account.email}` },
+        el('option', { value: 'active' }, 'Active'),
+        el('option', { value: 'inactive' }, 'Inactive'),
+      );
+      status.value = account.status;
+      const feedback = el('p', { class: 'wp-student-feedback', role: 'status', 'aria-live': 'polite' });
+      const save = el('button', { class: 'wp-button is-primary', type: 'button' }, 'Save access');
+      const resend = el('button', { class: 'wp-button', type: 'button' },
+        account.setupEmailSent ? 'Resend password link' : 'Retry setup email');
+      save.addEventListener('click', async () => {
+        save.disabled = true;
+        feedback.textContent = '';
+        try {
+          await api(`/api/admin/portal-accounts/${encodeURIComponent(account.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: status.value, studentIds: selectedIds(studentSelect) }),
+          });
+          await showPortalAccess('Portal account access updated.');
+        } catch (error) {
+          feedback.textContent = error instanceof Error ? error.message : 'Could not update portal access.';
+          save.disabled = false;
+        }
+      });
+      resend.addEventListener('click', async () => {
+        resend.disabled = true;
+        feedback.textContent = '';
+        try {
+          await api(`/api/admin/portal-accounts/${encodeURIComponent(account.id)}/resend-setup`, { method: 'POST' });
+          await showPortalAccess('Password setup email sent.');
+        } catch (error) {
+          feedback.textContent = error instanceof Error ? error.message : 'Could not send the setup email.';
+          resend.disabled = false;
+        }
+      });
+      return el('article', { class: 'portal-access-card' },
+        el('div', { class: 'portal-access-heading' },
+          el('div', {}, el('h3', {}, account.name), el('p', {}, `${account.role} · ${account.email} · ${account.phone}`)),
+          el('span', { class: `wp-student-status is-${account.status}` }, account.status),
+        ),
+        ...(account.role === 'teacher' && account.teacherId
+          ? [el('p', { class: 'wp-field-help' }, `Teacher record: ${teachers.find((teacher) => teacher.id === account.teacherId)?.teacherName ?? 'Linked teacher'}`)]
+          : []),
+        el('div', { class: 'wp-student-fields-grid portal-link-fields' },
+          el('label', { class: 'wp-student-field' },
+            account.role === 'student' ? 'Linked student' : account.role === 'parent' ? 'Linked children' : 'Assigned students',
+            studentSelect,
+          ),
+          el('label', { class: 'wp-student-field' }, 'Access status', status),
+        ),
+        el('div', { class: 'wp-student-form-actions' }, feedback, resend, save),
+      );
+    });
+
+    const content = el('section', { class: 'wp-students-page portal-access-page' },
+      ...(notice ? [el('p', { class: 'wp-notice is-success', role: 'status' }, notice)] : []),
+      el('section', {},
+        el('div', { class: 'wp-list-intro' },
+          el('div', {}, el('h2', {}, 'Signup requests'), el('p', {}, 'Verify the person, link them to the correct records, then send the password setup email. Approval is required before portal data is available.')),
+          el('span', { class: 'wp-list-count' }, `${signups.items.length} pending`),
+        ),
+        ...(signupCards.length ? signupCards : [el('p', { class: 'wp-empty-state' }, 'No pending signup requests.')]),
+      ),
+      el('section', { class: 'portal-active-accounts' },
+        el('div', { class: 'wp-list-intro' },
+          el('div', {}, el('h2', {}, 'Active and inactive accounts'), el('p', {}, 'Manage linked records, teacher assignments, and account access. Parents can be linked to more than one child.')),
+          el('span', { class: 'wp-list-count' }, `${accounts.items.length} accounts`),
+        ),
+        ...(accountCards.length ? accountCards : [el('p', { class: 'wp-empty-state' }, 'No portal accounts have been approved.')]),
+      ),
+    );
+    adminShell('portal', 'Portal access', 'Approve one shared signup for students, parents, and teachers.', content);
+  } catch (error) {
+    if (isPortalAuthenticationError(error)) {
+      showLogin();
+      return;
+    }
+    adminShell('portal', 'Portal access', 'Approve one shared signup for students, parents, and teachers.', el('div', { class: 'wp-empty-state' }, 'Could not load portal access records.'));
+    showLoadError(error);
+  }
 }
 
 function dashboardStat(label: string, value: string, detail: string, variant = ''): HTMLElement {
@@ -1630,6 +1851,8 @@ async function showStudents(notice?: string): Promise<void> {
         edit.addEventListener('click', () => navigate(() => showStudentForm(record)));
         const fees = el('button', { class: 'wp-table-action', type: 'button' }, 'Fees');
         fees.addEventListener('click', () => navigate(() => { void showStudentFees(record); }));
+        const schedule = el('button', { class: 'wp-table-action', type: 'button' }, 'Schedule');
+        schedule.addEventListener('click', () => navigate(() => { void showStudentSchedule(record); }));
         const remove = el('button', { class: 'wp-table-action is-danger', type: 'button' }, 'Delete');
         remove.addEventListener('click', async () => {
           if (!window.confirm(`Permanently delete the record for ${record.studentName}? This cannot be undone.`)) return;
@@ -1660,7 +1883,7 @@ async function showStudents(notice?: string): Promise<void> {
           el('td', {}, record.enrollmentDate),
           el('td', {}, money.format(record.monthlyFee)),
           el('td', {}, statusBadge),
-          el('td', { class: 'wp-student-actions' }, fees, edit, remove),
+          el('td', { class: 'wp-student-actions' }, fees, ...(record.status === 'active' ? [schedule] : []), edit, remove),
         );
       });
       tableBody.replaceChildren(...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '8', class: 'wp-student-empty' }, 'No student records match these filters.'))]));
@@ -1910,6 +2133,148 @@ async function showStudentFees(student: StudentRecord, notice?: string): Promise
       return;
     }
     adminShell('students', 'Student fees', 'Record collections and review month-by-month payment history.', el('div', { class: 'wp-empty-state' }, 'Could not load fee collections.'));
+    showLoadError(error);
+  }
+}
+
+async function showStudentSchedule(student: StudentRecord, notice?: string): Promise<void> {
+  try {
+    const [scheduleResponse, teacherResponse] = await Promise.all([
+      api<ListResponse<StudentSchedule>>(`/api/admin/students/${encodeURIComponent(student.id)}/schedule`),
+      api<ListResponse<TeacherRecord>>('/api/admin/teachers'),
+    ]);
+    const teachers = teacherResponse.items.filter((teacher) =>
+      teacher.status === 'active' && teacher.branchId === student.branchId);
+    let editing: StudentSchedule | undefined;
+    const day = el('select', { name: 'day', required: '' },
+      ...['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+        .map((value) => el('option', { value }, value)),
+    );
+    const startTime = el('input', { type: 'time', name: 'startTime', required: '' });
+    const endTime = el('input', { type: 'time', name: 'endTime', required: '' });
+    const subject = el('input', { type: 'text', name: 'subject', required: '', maxlength: '100' });
+    const room = el('input', { type: 'text', name: 'room', maxlength: '100', placeholder: 'Optional room or location' });
+    const teacher = el('select', { name: 'teacherId', required: '' },
+      el('option', { value: '' }, 'Choose a teacher'),
+      ...teachers.map((item) => el('option', { value: item.id }, `${item.teacherName} · ${item.subjects}`)),
+    );
+    const feedback = el('p', { class: 'wp-student-feedback', role: 'alert', 'aria-live': 'polite' });
+    const submit = el('button', { class: 'wp-button is-primary', type: 'submit' }, 'Add class schedule');
+    const cancelEdit = el('button', { class: 'wp-button', type: 'button', hidden: '' }, 'Cancel edit');
+    const field = (label: string, input: HTMLElement): HTMLElement =>
+      el('label', { class: 'wp-student-field' }, label, input);
+    const form = el('form', { class: 'wp-student-form' },
+      el('section', { class: 'wp-student-form-section' },
+        el('h2', {}, 'Weekly class schedule'),
+        el('div', { class: 'wp-student-fields-grid' },
+          field('Day', day),
+          field('Subject', subject),
+          field('Start time', startTime),
+          field('End time', endTime),
+          field('Teacher', teacher),
+          field('Room / location (optional)', room),
+        ),
+      ),
+      el('div', { class: 'wp-student-form-actions' }, feedback, cancelEdit, submit),
+    );
+    const resetForm = (): void => {
+      editing = undefined;
+      form.reset();
+      feedback.textContent = '';
+      submit.textContent = 'Add class schedule';
+      cancelEdit.hidden = true;
+      hasUnsavedChanges = false;
+    };
+    cancelEdit.addEventListener('click', resetForm);
+    form.addEventListener('input', () => { hasUnsavedChanges = true; });
+    form.addEventListener('change', () => { hasUnsavedChanges = true; });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      feedback.textContent = '';
+      submit.disabled = true;
+      const body = {
+        day: day.value,
+        startTime: startTime.value,
+        endTime: endTime.value,
+        subject: subject.value,
+        room: room.value,
+        teacherId: teacher.value,
+      };
+      try {
+        await api(`/api/admin/students/${encodeURIComponent(student.id)}/schedule${editing ? `/${encodeURIComponent(editing.id)}` : ''}`, {
+          method: editing ? 'PUT' : 'POST',
+          body: JSON.stringify(body),
+        });
+        hasUnsavedChanges = false;
+        await showStudentSchedule(student, editing ? 'Class schedule updated.' : 'Class schedule added.');
+      } catch (error) {
+        feedback.textContent = error instanceof Error ? error.message : 'Could not save this schedule.';
+        submit.disabled = false;
+      }
+    });
+
+    const rows = scheduleResponse.items.map((item) => {
+      const edit = el('button', { class: 'wp-table-action', type: 'button' }, 'Edit');
+      edit.addEventListener('click', () => {
+        editing = item;
+        day.value = item.day;
+        startTime.value = item.startTime;
+        endTime.value = item.endTime;
+        subject.value = item.subject;
+        room.value = item.room;
+        teacher.value = item.teacherId;
+        submit.textContent = 'Save schedule';
+        cancelEdit.hidden = false;
+        feedback.textContent = '';
+        hasUnsavedChanges = false;
+      });
+      const remove = el('button', { class: 'wp-table-action is-danger', type: 'button' }, 'Delete');
+      remove.addEventListener('click', async () => {
+        if (!window.confirm(`Delete the ${item.day} ${item.subject} class schedule?`)) return;
+        remove.disabled = true;
+        try {
+          await api(`/api/admin/students/${encodeURIComponent(student.id)}/schedule/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+          await showStudentSchedule(student, 'Class schedule deleted.');
+        } catch (error) {
+          remove.disabled = false;
+          showLoadError(error);
+        }
+      });
+      return el('tr', {},
+        el('td', {}, item.day),
+        el('td', {}, `${item.startTime}–${item.endTime}`),
+        el('td', {}, item.subject),
+        el('td', {}, item.teacherName),
+        el('td', {}, item.room || '—'),
+        el('td', { class: 'wp-student-actions' }, edit, remove),
+      );
+    });
+    const back = el('button', { class: 'wp-back-button', type: 'button' }, '← Student records');
+    back.addEventListener('click', () => navigate(() => { void showStudents(); }));
+    const content = el('section', { class: 'wp-students-page' },
+      ...(notice ? [el('p', { class: 'wp-notice is-success', role: 'status' }, notice)] : []),
+      el('div', { class: 'wp-editor-toolbar' },
+        back,
+        el('span', { class: 'wp-status-pill' }, `${student.classLevel} · ${student.board}`),
+      ),
+      el('div', { class: 'wp-list-intro' },
+        el('div', {}, el('h2', {}, student.studentName), el('p', {}, 'Parents and students can view this schedule. Linked teachers can edit their own sessions.')),
+      ),
+      el('div', { class: 'wp-student-form-card' }, form),
+      el('div', { class: 'wp-table-wrap' },
+        el('table', { class: 'wp-table' },
+          el('thead', {}, el('tr', {}, ...['Day', 'Time', 'Subject', 'Teacher', 'Room', 'Actions'].map((label) => el('th', {}, label)))),
+          el('tbody', {}, ...(rows.length ? rows : [el('tr', {}, el('td', { colspan: '6' }, 'No class schedule has been added.'))])),
+        ),
+      ),
+    );
+    adminShell('students', 'Class schedule', 'Manage the weekly schedule visible to this student and their linked parent.', content);
+  } catch (error) {
+    if (isPortalAuthenticationError(error)) {
+      showLogin();
+      return;
+    }
+    adminShell('students', 'Class schedule', 'Manage the weekly schedule visible to this student and their linked parent.', el('div', { class: 'wp-empty-state' }, 'Could not load the student schedule.'));
     showLoadError(error);
   }
 }

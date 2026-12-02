@@ -1,19 +1,19 @@
 # YDK Coaching Center
 
-Multi-page coaching-center website with an Express/TypeScript API, Firebase Firestore data, a public review form, and an admin portal. The browser scripts are TypeScript compiled into `public/assets/js`.
+Multi-page coaching-center website with an Express/TypeScript API, Firebase Firestore data, a public review form, an admin portal, and a shared Student / Parent / Teacher learning portal. The browser scripts are TypeScript compiled into `public/assets/js`.
 
 ## Local setup
 
 1. Install Node.js 20+ and run `npm install`.
 2. In Firebase, create a project and Firestore database. Create a Firebase Authentication user for `ydkcoachingcenter@gmail.com` with the initial password supplied separately, and enable the **Email/Password** sign-in provider.
-3. From Firebase Project settings, copy the Web API key. Create a service-account key for server-side Firestore access and keep its JSON outside the repository.
+3. From Firebase Project settings, copy the Web API key. Enable the **Email/Password** sign-in provider for portal accounts. Create a service-account key for server-side Firestore access and keep its JSON outside the repository.
 4. Copy `.env.example` to `.env`. Set `FIREBASE_API_KEY`, `JWT_SECRET`, and `FIREBASE_SERVICE_ACCOUNT_PATH` (or use `FIREBASE_SERVICE_ACCOUNT_JSON`). The admin email defaults to `ydkcoachingcenter@gmail.com`.
 5. To enable admin image uploads, create a Cloudinary account and set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`. The secret remains server-side; uploads are signed by the API.
 6. In Firestore security rules, deny direct client access; the server uses Firebase Admin:
    `match /{document=**} { allow read, write: if false; }`
 7. Run `npm run dev` and open `http://localhost:3000`. Staff sign in at `/admin/`.
 
-The portal sends password-reset emails through Firebase Authentication’s password recovery flow. Add the deployed site domain under Firebase Authentication’s authorized domains if required by the Firebase action-link configuration.
+The shared `/portal` page lets students, parents, and teachers request access. Requests stay pending until an administrator links the account to existing student or teacher records and approves it; Firebase then emails account setup instructions. Approved users can sign in or request a password reset from the same page. Students see their own linked record, parents see linked children, and teachers can update progress and their assigned students' schedules. Admins can manage requests under **Portal access** and manage schedules from each active student's **Schedule** screen. Keep Firestore rules set to deny direct client access; portal data is served through authenticated server routes.
 
 ## New-enquiry notifications
 
@@ -50,7 +50,7 @@ Admin and branch-manager sessions expire after 30 minutes without portal activit
   - `ADMIN_EMAIL` (optional; defaults to `ydkcoachingcenter@gmail.com`)
   - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` (for image uploads)
   - `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `INQUIRY_NOTIFICATION_EMAIL` (for enquiry email alerts)
-  - Optional collection overrides: `INQUIRY_COLLECTION`, `REVIEW_COLLECTION`, `STUDENT_COLLECTION`, `STUDENT_FEE_COLLECTION`, `TEACHER_COLLECTION`, `TEACHER_SALARY_COLLECTION`, `BRANCH_COLLECTION`, `STAFF_ACCOUNT_COLLECTION`, `FAMILY_ACCOUNT_COLLECTION`, and `SITE_CONTENT_COLLECTION`
+  - Optional collection overrides: `INQUIRY_COLLECTION`, `REVIEW_COLLECTION`, `STUDENT_COLLECTION`, `STUDENT_FEE_COLLECTION`, `TEACHER_COLLECTION`, `TEACHER_SALARY_COLLECTION`, `BRANCH_COLLECTION`, `STAFF_ACCOUNT_COLLECTION`, `FAMILY_ACCOUNT_COLLECTION`, `PORTAL_ACCOUNT_COLLECTION`, `PORTAL_SIGNUP_COLLECTION`, `STUDENT_PROGRESS_COLLECTION`, `STUDENT_SCHEDULE_COLLECTION`, and `SITE_CONTENT_COLLECTION`
 - Redeploy after changing environment variables.
 
 The Firebase Web API key is used by the server to call Firebase Authentication’s email/password and password-reset endpoints. Cloudinary uploads use short-lived signed requests; never expose or commit `CLOUDINARY_API_SECRET`.
