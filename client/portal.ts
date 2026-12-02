@@ -337,14 +337,93 @@ const loadDashboard = async (): Promise<void> => {
   }
 };
 
+const renderWorkspace = (
+  session: PortalSession,
+  students: LinkedStudent[],
+  activeStudentId: string | undefined,
+  content: HTMLElement,
+): void => {
+  const workspace = element('div', 'portal-workspace');
+  const sidebar = element('aside', 'portal-sidebar');
+  const initials = session.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0] ?? '').join('').toUpperCase() || 'Y';
+  const roleName = session.role[0]!.toUpperCase() + session.role.slice(1);
+  const profile = element('div', 'portal-sidebar-profile');
+  profile.append(
+    element('span', 'portal-sidebar-avatar', initials),
+    element('span', 'portal-sidebar-user', session.name),
+    element('span', 'portal-sidebar-role', `${roleName} account`),
+  );
+  const navigation = element('nav', 'portal-sidebar-nav');
+  navigation.setAttribute('aria-label', 'Portal dashboard');
+  navigation.append(element('p', 'portal-sidebar-label', 'Workspace'));
+  const overview = element('button', `portal-sidebar-link${activeStudentId ? '' : ' is-active'}`, 'Overview');
+  overview.type = 'button';
+  if (!activeStudentId) overview.setAttribute('aria-current', 'page');
+  overview.addEventListener('click', () => renderDashboard(session, students));
+  navigation.append(overview);
+
+  const studentsLabel = session.role === 'teacher' ? 'Assigned students' : session.role === 'parent' ? 'Linked children' : 'Your profile';
+  navigation.append(element('p', 'portal-sidebar-label', studentsLabel));
+  if (students.length === 0) {
+    navigation.append(element('p', 'portal-sidebar-empty', 'No student records linked yet.'));
+  } else {
+    for (const student of students) {
+      const link = element('button', `portal-sidebar-link portal-sidebar-student${student.id === activeStudentId ? ' is-active' : ''}`);
+      link.type = 'button';
+      link.setAttribute('aria-label', `${student.studentName}, ${student.classLevel} ${student.board}`);
+      if (student.id === activeStudentId) link.setAttribute('aria-current', 'page');
+      link.append(
+        element('span', 'portal-sidebar-student-name', student.studentName),
+        element('small', '', `${student.classLevel} · ${student.board}`),
+      );
+      link.addEventListener('click', () => { void loadStudent(session, students, student.id); });
+      navigation.append(link);
+    }
+  }
+
+  if (activeStudentId) {
+    navigation.append(element('p', 'portal-sidebar-label', 'Student sections'));
+    const sectionLinks: Array<[string, string]> = [
+      ['Learning progress', 'portal-progress'],
+      ['Class schedule', 'portal-schedule'],
+    ];
+    if (session.role === 'teacher') {
+      sectionLinks.push(['Add progress', 'portal-add-progress'], ['Manage schedule', 'portal-manage-schedule']);
+    } else {
+      sectionLinks.push(['Fee history', 'portal-fees']);
+    }
+    for (const [title, target] of sectionLinks) {
+      const link = element('a', 'portal-sidebar-link', title);
+      link.href = `#${target}`;
+      navigation.append(link);
+    }
+  }
+
+  sidebar.append(profile, navigation);
+  const main = element('div', 'portal-workspace-main');
+  main.append(content);
+  workspace.append(sidebar, main);
+  app.replaceChildren(workspace);
+};
+
 const renderDashboard = (session: PortalSession, students: LinkedStudent[]): void => {
-  app.replaceChildren();
   const dashboard = element('section', 'portal-dashboard');
-  const title = session.role === 'teacher' ? 'Teacher portal' : session.role === 'parent' ? 'Parent portal' : 'Student portal';
+  const title = session.role === 'teacher'
+    ? 'Teacher dashboard'
+    : session.role === 'parent'
+      ? 'Parent dashboard'
+      : 'Student dashboard';
   const header = element('header', 'portal-dashboard-header');
   const greeting = element('div');
-  greeting.append(element('h1', '', `Hello, ${session.name}`), element('p', '', `${title} · ${session.email}`));
+  greeting.append(
+    element('p', 'portal-dashboard-kicker', title),
+    element('h1', '', `Hello, ${session.name}`),
+    element('p', '', session.email),
+  );
   const actions = element('div', 'portal-actions');
+  const refresh = element('button', 'portal-button is-secondary', 'Refresh links');
+  refresh.type = 'button';
+  refresh.addEventListener('click', () => { void loadDashboard(); });
   const logout = element('button', 'portal-button is-secondary', 'Sign out');
   logout.type = 'button';
   logout.addEventListener('click', async () => {
@@ -357,23 +436,64 @@ const renderDashboard = (session: PortalSession, students: LinkedStudent[]): voi
       window.alert(error instanceof Error ? error.message : 'Could not sign out.');
     }
   });
-  actions.append(logout);
+  actions.append(refresh, logout);
   header.append(greeting, actions);
   dashboard.append(header);
+
+  const linkedCountLabel = session.role === 'teacher'
+    ? 'Assigned students'
+    : session.role === 'parent'
+      ? 'Linked children'
+      : 'Linked student';
+  const summary = element('div', 'portal-summary-grid');
+  const linkedSummary = element('article', 'portal-summary-card is-highlighted');
+  linkedSummary.append(
+    element('span', 'portal-summary-label', linkedCountLabel),
+    element('strong', 'portal-summary-value', String(students.length)),
+    element('p', '', students.length === 1 ? '1 student profile is linked to this account.' : `${students.length} student profiles are linked to this account.`),
+  );
+  const roleSummary = element('article', 'portal-summary-card');
+  roleSummary.append(
+    element('span', 'portal-summary-label', 'Portal role'),
+    element('strong', 'portal-summary-value', session.role[0]!.toUpperCase() + session.role.slice(1)),
+    element('p', '', session.role === 'teacher' ? 'View and update assigned learners.' : 'View linked learning records.'),
+  );
+  const accessSummary = element('article', 'portal-summary-card');
+  accessSummary.append(
+    element('span', 'portal-summary-label', 'Account access'),
+    element('strong', 'portal-summary-value', 'Active'),
+    element('p', '', 'Your YDK portal access is approved.'),
+  );
+  summary.append(linkedSummary, roleSummary, accessSummary);
+  dashboard.append(summary);
+
   const section = element('section', 'portal-section');
-  const heading = session.role === 'teacher' ? 'Assigned students' : 'Linked student records';
+  const heading = session.role === 'teacher'
+    ? 'Your assigned students'
+    : session.role === 'parent'
+      ? 'Your linked students'
+      : 'Your linked student';
   section.append(element('h2', '', heading));
   if (students.length === 0) {
-    section.append(element('p', 'portal-empty', 'No active student records are linked to this account yet. Contact YDK if you think this is an error.'));
+    const emptyMessage = session.role === 'student'
+      ? 'Your student account has not been linked to a student record yet. Ask the YDK administrator to link your existing profile in Admin → Portal access.'
+      : session.role === 'parent'
+        ? 'No student records are linked to your parent account yet. Contact YDK if you expected to see your child here.'
+        : 'No students are assigned to your teacher account yet. Contact YDK if you expected to see your classes here.';
+    section.append(element('p', 'portal-empty', emptyMessage));
   } else {
     const grid = element('div', 'portal-student-grid');
+    const badgeText = session.role === 'teacher' ? 'Assigned student' : session.role === 'parent' ? 'Linked child' : 'Linked student';
     for (const student of students) {
       const card = element('button', 'portal-student-card');
       card.type = 'button';
+      card.setAttribute('aria-label', `Open ${badgeText.toLowerCase()} profile for ${student.studentName}`);
       card.append(
+        element('span', 'portal-linked-badge', badgeText),
         element('strong', '', student.studentName),
         element('span', '', `${student.classLevel} · ${student.board} · ${student.courseType}`),
-        element('span', '', `Status: ${student.status}`),
+        element('span', 'portal-card-status', `Status: ${student.status}`),
+        element('span', 'portal-card-link', 'View progress and schedule →'),
       );
       card.addEventListener('click', () => { void loadStudent(session, students, student.id); });
       grid.append(card);
@@ -381,7 +501,7 @@ const renderDashboard = (session: PortalSession, students: LinkedStudent[]): voi
     section.append(grid);
   }
   dashboard.append(section);
-  app.append(dashboard);
+  renderWorkspace(session, students, undefined, dashboard);
 };
 
 const kindName = (kind: ProgressKind): string => ({
@@ -409,9 +529,8 @@ const loadStudent = async (session: PortalSession, students: LinkedStudent[], st
 };
 
 const renderStudentDetail = (session: PortalSession, students: LinkedStudent[], student: PortalStudent): void => {
-  app.replaceChildren();
   const dashboard = element('section', 'portal-dashboard');
-  const back = element('button', 'portal-button is-secondary', '← All students');
+  const back = element('button', 'portal-button is-secondary', session.role === 'student' ? '← Dashboard' : '← All students');
   back.type = 'button';
   back.addEventListener('click', () => renderDashboard(session, students));
   const studentTitle = element('div', 'portal-detail-top');
@@ -421,6 +540,7 @@ const renderStudentDetail = (session: PortalSession, students: LinkedStudent[], 
   detailHeader.append(studentTitle);
 
   const records = element('div', 'portal-section');
+  records.id = 'portal-progress';
   records.append(element('h2', '', 'Learning progress'));
   if (!student.progress.length) records.append(element('p', 'portal-empty', 'No progress records have been added yet.'));
   else {
@@ -447,6 +567,7 @@ const renderStudentDetail = (session: PortalSession, students: LinkedStudent[], 
   dashboard.append(detailHeader, records);
 
   const schedule = element('section', 'portal-section');
+  schedule.id = 'portal-schedule';
   schedule.append(element('h2', '', 'Weekly class schedule'));
   if (!student.schedule.length) schedule.append(element('p', 'portal-empty', 'No class schedule has been added yet.'));
   else {
@@ -472,6 +593,7 @@ const renderStudentDetail = (session: PortalSession, students: LinkedStudent[], 
 
   if (student.feeHistory) {
     const fees = element('section', 'portal-section');
+    fees.id = 'portal-fees';
     fees.append(element('h2', '', 'Fee & payment history'));
     if (typeof student.monthlyFee === 'number' && student.monthlyFee > 0) {
       fees.append(element('p', 'portal-empty', `Monthly course fee: ${money.format(student.monthlyFee)}. This history lists recorded payments only.`));
@@ -503,7 +625,7 @@ const renderStudentDetail = (session: PortalSession, students: LinkedStudent[], 
     dashboard.append(createProgressForm(student, session, students));
     dashboard.append(createScheduleForm(student, session, students));
   }
-  app.append(dashboard);
+  renderWorkspace(session, students, student.id, dashboard);
 };
 
 let activeProgressForm: {
@@ -569,6 +691,7 @@ const updateProgressFields = (kind: HTMLSelectElement): void => {
 
 const createProgressForm = (student: PortalStudent, session: PortalSession, students: LinkedStudent[]): HTMLElement => {
   const section = element('section', 'portal-section');
+  section.id = 'portal-add-progress';
   section.append(element('h2', '', 'Add or update learning progress'));
   const form = element('form', 'portal-inline-form');
   const kind = element('select');
@@ -730,6 +853,7 @@ const createProgressForm = (student: PortalStudent, session: PortalSession, stud
 
 const createScheduleForm = (student: PortalStudent, session: PortalSession, students: LinkedStudent[]): HTMLElement => {
   const section = element('section', 'portal-section');
+  section.id = 'portal-manage-schedule';
   section.append(element('h2', '', 'Manage your class schedule'));
   const form = element('form', 'portal-inline-form');
   const day = element('select');
